@@ -1,0 +1,125 @@
+# MediTrack Walkthrough
+
+MediTrack is a local, single-user laboratory report breakdown and longitudinal biomarker trend tracker built with FastAPI, SQLite, `PyMuPDF`, `google-genai`, Next.js (App Router), TypeScript, Tailwind CSS, and Recharts.
+
+> **Educational Disclaimer:** MediTrack is strictly educational and informational. It does **not** provide medical diagnoses, clinical triage, or treatment advice. All `status` evaluations (`CRITICAL`, `HIGH`, `LOW`, `BORDERLINE`, `NORMAL`, `UNKNOWN`) are computed deterministically in Python after unit conversion — never by an LLM.
+
+---
+
+## 1. Local Setup Instructions
+
+### Backend (`http://localhost:8000`)
+
+1. Create and activate the Python virtual environment and install dependencies:
+   ```bash
+   cd backend
+   python3 -m venv .venv
+   .venv/bin/pip install -r requirements.txt
+   ```
+2. Configure environment variables from [backend/.env.example](backend/.env.example):
+   ```bash
+   cp .env.example .env
+   ```
+3. Start the FastAPI server on port `8000`:
+   ```bash
+   .venv/bin/uvicorn main:app --port 8000
+   ```
+   SQLite tables are initialized automatically in `backend/meditrack.db`, and uploaded files are stored under UUID filenames in `backend/uploads/`.
+
+### Frontend (`http://localhost:3000`)
+
+1. Install Node packages:
+   ```bash
+   cd frontend
+   npm install
+   ```
+2. Start the Next.js development server on port `3000`:
+   ```bash
+   npm run dev -- --port 3000
+   ```
+3. Open [http://localhost:3000](http://localhost:3000) in your browser. CORS is configured to allow `http://localhost:3000` only.
+
+---
+
+## 2. Switching Between `MOCK_AI=true` and Live Gemini AI
+
+Edit `backend/.env`:
+
+- **Offline / Deterministic Mode (for local QA without network or API quota):**
+  ```env
+  GEMINI_API_KEY=test-key
+  MOCK_AI=true
+  ```
+  Digital PDFs still run `PyMuPDF` extraction, line-level + regex PII scrubbing, Indian date parsing, and Python deterministic clinical range math. Scanned images/PDFs still execute the 15% top-header crop via `PyMuPDF` and return deterministic fixture readings.
+
+- **Live Cloud AI Mode (`gemini-3.8-flash` + `gemini-3.5-flash-lite`):**
+  ```env
+  GEMINI_API_KEY=your_real_gemini_api_key
+  MOCK_AI=false
+  ```
+  - `gemini-3.8-flash` extracts raw biomarker values, units, and printed reference intervals using a strict Pydantic `response_schema` (without `status`).
+  - `gemini-3.5-flash-lite` generates plain-language educational explanations and 2 doctor questions **only** for readings flagged as `CRITICAL`, `HIGH`, `LOW`, or `BORDERLINE`.
+  - Bounded exponential backoff with jitter retries HTTP `429` responses up to 3 times (respecting `Retry-After` if present).
+
+---
+
+## 3. API Endpoints
+
+Base URL: `http://localhost:8000`
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Liveness check (`{"status": "ok"}`). |
+| `POST` | `/api/reports/upload` | Multipart upload (`file`, `consent` boolean form field). Rejects `consent=false` with HTTP `400`, unsupported file types with `400`, and `>10 MB` files with `413`. Returns `{ report_id, report_date, date_inferred, lab_name, disclaimer, critical_alerts, readings }`. |
+| `GET` | `/api/reports` | Lists stored reports ordered newest-first with `{ report_id, report_date, lab_name, flagged_count, critical_count }`. |
+| `GET` | `/api/reports/{report_id}` | Returns full report detail matching the upload response schema (HTTP `404` if missing). |
+| `GET` | `/api/trends/{canonical_name}` | Returns `{ canonical_name, display_name, unit, points }` sorted chronologically with per-reading `{ report_id, report_date, lab_name, value, ref_min, ref_max, status }`. |
+
+---
+
+## 4. Verification & Test Suite
+
+### Regenerating Synthetic Fixtures
+
+All synthetic reports carry `"SYNTHETIC TEST REPORT - NOT FOR MEDICAL USE"` watermarks and fictional PII headers (`Patient Name: Rahul Sharma`, `Phone: +91-9876543210`) for redaction testing:
+
+```bash
+backend/.venv/bin/python backend/tests/fixtures/generate_fixtures.py
+```
+
+Generates in `backend/tests/fixtures/`:
+- `report_1_nov2025.pdf` (`15-11-2025`)
+- `report_2_may2026.pdf` (`15 May 2026`, includes `ALT: 54 U/L (7 - 56)` -> `BORDERLINE`)
+- `report_3_nov2026.pdf` (`2026-11-15`)
+- `report_3_scanned.jpg` (rasterized scan of Report 3)
+
+### Test & Build Gates
+
+- **Backend `pytest`:** **48 passed** across:
+  - `backend/tests/test_clinical_engine.py` (36 tests: 31 parametrized aliases + unit conversions, critical post-conversion priority, `UNKNOWN` handling, single-sided bounds, 5% borderline edges)
+  - `backend/tests/test_ai_extractor.py` (7 tests: line + regex PII redaction, Indian dates & fallbacks, native 15% header crop, `429` retry/backoff, mocked Gemini extraction/explanation gating, low-text scanned PDF crop path)
+  - `backend/tests/test_api.py` (4 tests: consent/validation/CORS, `MOCK_AI` digital PDF & `.jpg` contracts, multi-date longitudinal per-reading trend ranges & `UNKNOWN`-unit exclusion)
+  - `backend/tests/test_fixtures_pipeline.py` (1 end-to-end integration test across all 4 synthetic fixtures)
+  ```bash
+  cd backend && .venv/bin/pytest -v
+  ```
+- **Frontend Lint, TypeScript & Production Build:** **0 ESLint errors/warnings, 0 TypeScript errors, clean Next.js build**:
+  ```bash
+  cd frontend && npm run lint && npx tsc --noEmit && npm run build
+  ```
+- **Headless Playwright End-to-End Verification (`frontend/e2e/verify_meditrack.mjs`):** Passed against live backend (`http://localhost:8000`, `MOCK_AI=true`, isolated temp SQLite DB) and frontend (`http://localhost:3000`), verifying:
+  - Explicit privacy consent gate prior to upload
+  - Upload & rendering of `report_1_nov2025.pdf`, `report_2_may2026.pdf` (`BORDERLINE` ALT `54 U/L`), `report_3_nov2026.pdf`, and `report_3_scanned.jpg` (`Inferred Date`)
+  - Educational disclaimer banners and doctor questions
+  - Trend Tracker charts for `hemoglobin` and `vitamin_d` displaying chronological dates `2025-11-15`, `2026-05-15`, and `2026-11-15`
+  - Zero uncaught page errors, zero console errors, and zero HTTP `4xx`/`5xx` responses
+
+---
+
+## 5. Known MVP Limitations
+
+1. **Single-User Local MVP:** No authentication, user accounts, or multi-tenant isolation; all reports are stored in a single local `backend/meditrack.db`.
+2. **Header Cropping Trade-off on Scans:** Cropping the top 15% of scanned PDFs/images removes standard patient demographic headers before Gemini vision calls; if a report's date is also inside that top 15% band, date resolution falls back to `YYYY-MM-DD` in the filename or today's upload date (`date_inferred = true`).
+3. **`MOCK_AI=true` Scan Behavior:** Offline mode parses deterministic text patterns for digital PDFs and returns a fixed fixture payload for image/scan uploads; diverse real-world scan layouts require live `gemini-3.8-flash` (`MOCK_AI=false`).
+4. **Webpack Build/Dev Mode on Node 26:** Next.js `16.4.6` scripts in `frontend/package.json` use `next dev --webpack` and `next build --webpack` with `@tailwindcss/postcss` because Turbopack's Rust CSS loader pool exited early under Node `v26.12.1` in this environment.
+5. **Incompatible Units Excluded from Trends:** Readings whose units cannot be converted to an analyte's canonical unit receive `status = "UNKNOWN"` on the Report Breakdown view and are excluded from canonical-unit Trend Tracker series so incompatible scales are never mixed on one axis.
