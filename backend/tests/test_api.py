@@ -1,0 +1,245 @@
+from __future__ import annotations
+
+import pymupdf as fitz
+from fastapi.testclient import TestClient
+
+
+def _build_pdf_bytes(lines: list[str]) -> bytes:
+    """Create an in-memory digital PDF containing the provided text lines."""
+    doc = fitz.open()
+    page = doc.new_page()
+    y = 60
+    for line in lines:
+        page.insert_text((50, y), line, fontsize=11)
+        y += 18
+    pdf_bytes = doc.tobytes()
+    doc.close()
+    return pdf_bytes
+
+
+def _build_scan_jpg_bytes() -> bytes:
+    """Create a synthetic rasterized .jpg scan image with top header band."""
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=600)
+    page.draw_rect(fitz.Rect(0, 0, 400, 90), color=(0.9, 0.9, 0.9), fill=(0.9, 0.9, 0.9))
+    page.insert_text((30, 40), "Patient Name: Scan User", fontsize=12)
+    page.insert_text((30, 180), "SYNTHETIC SCAN FIXTURE", fontsize=12)
+    pix = page.get_pixmap(dpi=72)
+    jpg_bytes = pix.tobytes("jpeg")
+    doc.close()
+    return jpg_bytes
+
+
+def test_consent_and_file_validation_and_cors(client: TestClient) -> None:
+    pdf_bytes = _build_pdf_bytes(["Lab Name: Test Lab", "Report Date: 15-11-2025", "Haemoglobin | 14.0 | g/dL | 13.0 - 17.0"])
+
+    # Reject when consent is false
+    no_consent = client.post(
+        "/api/reports/upload",
+        files={"file": ("report.pdf", pdf_bytes, "application/pdf")},
+        data={"consent": "false"},
+    )
+    assert no_consent.status_code == 400
+    assert client.get("/api/reports").json() == []
+
+    # Reject unsupported file extension
+    bad_ext = client.post(
+        "/api/reports/upload",
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+        data={"consent": "true"},
+    )
+    assert bad_ext.status_code == 400
+
+    # Reject oversized file (> 10 MB)
+    too_big = client.post(
+        "/api/reports/upload",
+        files={"file": ("big.pdf", b"0" * (10 * 1024 * 1024 + 1), "application/pdf")},
+        data={"consent": "true"},
+    )
+    assert too_big.status_code == 413
+
+    # CORS allows localhost:3000 only
+    ok_cors = client.options(
+        "/api/reports",
+        headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET"},
+    )
+    assert ok_cors.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
+    bad_cors = client.options(
+        "/api/reports",
+        headers={"Origin": "http://evil.example.com", "Access-Control-Request-Method": "GET"},
+    )
+    assert bad_cors.headers.get("access-control-allow-origin") is None
+
+
+def test_mock_ai_digital_pdf_upload_and_detail_contract(client: TestClient, isolated_env) -> None:
+    pdf_bytes = _build_pdf_bytes([
+        "Lab Name: Kaveri Reference Diagnostics",
+        "Report Date: 15-11-2025",
+        "Patient Name: Aarav Testuser",
+        "UHID: SYN-992014",
+        "Haemoglobin | 65 | g/L | 130 - 170",
+        "SGPT (ALT) | 39 | U/L | 7 - 40",
+        "25-OH Vitamin D | 50 | nmol/L | 75 - 250",
+        "Platelet Count | 2.10 | lakh/cumm | 1.5 - 4.5",
+        "TSH | 2.1 | mIU/L | 0.4 - 4.0",
+    ])
+
+    resp = client.post(
+        "/api/reports/upload",
+        files={"file": ("../../../traversal_attempt.pdf", pdf_bytes, "application/pdf")},
+        data={"consent": "true"},
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+
+    # Path traversal prevented; stored safely inside isolated uploads directory
+    saved_files = list(isolated_env["upload_dir"].iterdir())
+    assert len(saved_files) == 1
+    assert saved_files[0].suffix == ".pdf"
+    assert "traversal_attempt" not in saved_files[0].name
+
+    assert payload["report_date"] == "2025-11-15"
+    assert payload["date_inferred"] is False
+    assert payload["lab_name"] == "Kaveri Reference Diagnostics"
+    assert "not a medical diagnosis" in payload["disclaimer"].lower()
+    assert len(payload["critical_alerts"]) == 1
+    assert "Hemoglobin" in payload["critical_alerts"][0]
+
+    by_key = {r["canonical_name"]: r for r in payload["readings"]}
+    assert by_key["hemoglobin"]["value"] == 6.5
+    assert by_key["hemoglobin"]["unit"] == "g/dL"
+    assert by_key["hemoglobin"]["status"] == "CRITICAL"
+    assert by_key["hemoglobin"]["explanation"]
+    assert len(by_key["hemoglobin"]["doctor_questions"]) == 2
+
+    # ALT: 39 in [7, 40] -> span 33, 5% margin = 1.65 -> >= 38.35 -> BORDERLINE
+    assert by_key["alt"]["status"] == "BORDERLINE"
+    assert by_key["alt"]["explanation"]
+    assert len(by_key["alt"]["doctor_questions"]) == 2
+
+    assert by_key["vitamin_d"]["value"] == 20.0
+    assert by_key["vitamin_d"]["unit"] == "ng/mL"
+    assert by_key["vitamin_d"]["status"] == "LOW"
+
+    assert by_key["platelets"]["value"] == 210000.0
+    assert by_key["platelets"]["unit"] == "/uL"
+    assert by_key["platelets"]["status"] == "NORMAL"
+    assert by_key["platelets"]["explanation"] is None
+    assert by_key["platelets"]["doctor_questions"] == []
+
+    assert by_key["tsh"]["status"] == "NORMAL"
+    assert by_key["tsh"]["explanation"] is None
+
+    # GET /api/reports summary counts
+    list_resp = client.get("/api/reports")
+    assert list_resp.status_code == 200
+    summaries = list_resp.json()
+    assert len(summaries) == 1
+    assert summaries[0] == {
+        "report_id": payload["report_id"],
+        "report_date": "2025-11-15",
+        "lab_name": "Kaveri Reference Diagnostics",
+        "flagged_count": 3,   # CRITICAL hemoglobin + BORDERLINE alt + LOW vitamin_d
+        "critical_count": 1,  # CRITICAL hemoglobin
+    }
+
+    # GET /api/reports/{report_id} matches upload schema identically
+    detail_resp = client.get(f"/api/reports/{payload['report_id']}")
+    assert detail_resp.status_code == 200
+    assert detail_resp.json() == payload
+
+    assert client.get("/api/reports/99999").status_code == 404
+
+
+def test_mock_ai_scan_jpg_upload_and_date_inferred(client: TestClient) -> None:
+    jpg_bytes = _build_scan_jpg_bytes()
+    resp = client.post(
+        "/api/reports/upload",
+        files={"file": ("lab_scan.jpg", jpg_bytes, "image/jpeg")},
+        data={"consent": "true"},
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["date_inferred"] is True
+    assert payload["lab_name"] == "Synthetic Scan Diagnostics"
+    assert len(payload["readings"]) == 4
+
+
+def test_multi_date_longitudinal_trends_preserve_per_reading_ranges(client: TestClient) -> None:
+    reports = [
+        (
+            "report1.pdf",
+            [
+                "Lab Name: Kaveri Diagnostics",
+                "Report Date: 15-11-2025",
+                "Haemoglobin | 13.2 | g/dL | 13.0 - 17.0",
+                "Platelet Count | 1.65 | lakh/cumm | 1.5 - 4.5",
+            ],
+        ),
+        (
+            "report2.pdf",
+            [
+                "Lab Name: Narmada PathLabs",
+                "Report Date: 15/05/2026",
+                "Hb | 138 | g/L | 130 - 170",
+                "Platelets | 182 | 10^3/uL | 150 - 450",
+            ],
+        ),
+        (
+            "report3.pdf",
+            [
+                "Lab Name: Deccan Clinical Lab",
+                "Report Date: 15 Nov 2026",
+                "Hemoglobin | 14.1 | g/dL | 13.5 - 17.5",
+                "Platelet Count | 2.10 | lakh/cumm | 1.5 - 4.5",
+            ],
+        ),
+    ]
+
+    # Upload out of chronological order to test date sorting in trends.
+    for fname, lines in [reports[2], reports[0], reports[1]]:
+        res = client.post(
+            "/api/reports/upload",
+            files={"file": (fname, _build_pdf_bytes(lines), "application/pdf")},
+            data={"consent": "true"},
+        )
+        assert res.status_code == 200
+
+    hb_trend = client.get("/api/trends/hemoglobin").json()
+    assert hb_trend["canonical_name"] == "hemoglobin"
+    assert hb_trend["display_name"] == "Hemoglobin"
+    assert hb_trend["unit"] == "g/dL"
+    assert [p["report_date"] for p in hb_trend["points"]] == [
+        "2025-11-15",
+        "2026-05-15",
+        "2026-11-15",
+    ]
+    assert [p["value"] for p in hb_trend["points"]] == [13.2, 13.8, 14.1]
+    assert [(p["ref_min"], p["ref_max"]) for p in hb_trend["points"]] == [
+        (13.0, 17.0),
+        (13.0, 17.0),
+        (13.5, 17.5),
+    ]
+    assert [p["status"] for p in hb_trend["points"]] == ["BORDERLINE", "NORMAL", "NORMAL"]
+
+    plt_trend = client.get("/api/trends/platelets").json()
+    assert plt_trend["unit"] == "/uL"
+    assert [p["value"] for p in plt_trend["points"]] == [165000.0, 182000.0, 210000.0]
+
+    # Reading with incompatible unit (UNKNOWN) must not corrupt canonical trend points
+    bad_unit_pdf = _build_pdf_bytes([
+        "Lab Name: Weird Unit Lab",
+        "Report Date: 20-11-2026",
+        "Haemoglobin | 140 | xyz/unknown | 100 - 200",
+    ])
+    bad_resp = client.post(
+        "/api/reports/upload",
+        files={"file": ("weird.pdf", bad_unit_pdf, "application/pdf")},
+        data={"consent": "true"},
+    )
+    assert bad_resp.status_code == 200
+    assert bad_resp.json()["readings"][0]["status"] == "UNKNOWN"
+
+    hb_trend_after = client.get("/api/trends/hemoglobin").json()
+    assert len(hb_trend_after["points"]) == 3

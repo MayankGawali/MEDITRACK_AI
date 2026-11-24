@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from clinical_engine import (
+    CRITICAL_THRESHOLDS,
+    evaluate_reading,
+    normalize_analyte_name,
+)
+
+
+@pytest.mark.parametrize(
+    ("raw_name", "expected_key"),
+    [
+        ("Hb", "hemoglobin"),
+        ("Haemoglobin", "hemoglobin"),
+        ("HGB", "hemoglobin"),
+        ("Glycosylated Hemoglobin", "hba1c"),
+        ("HbA1c", "hba1c"),
+        ("SGPT", "alt"),
+        ("ALT", "alt"),
+        ("SGPT (ALT)", "alt"),
+        ("SGOT", "ast"),
+        ("AST", "ast"),
+        ("25-OH Vitamin D", "vitamin_d"),
+        ("Vitamin D", "vitamin_d"),
+        ("Vit D", "vitamin_d"),
+        ("Vitamin B12", "vitamin_b12"),
+        ("Vit B12", "vitamin_b12"),
+        ("Cyanocobalamin", "vitamin_b12"),
+        ("Total Cholesterol", "total_cholesterol"),
+        ("LDL", "ldl"),
+        ("LDL Cholesterol", "ldl"),
+        ("HDL", "hdl"),
+        ("HDL Cholesterol", "hdl"),
+        ("Triglycerides", "triglycerides"),
+        ("TSH", "tsh"),
+        ("Fasting Blood Sugar", "fasting_glucose"),
+        ("FBS", "fasting_glucose"),
+        ("Fasting Glucose", "fasting_glucose"),
+        ("Potassium", "potassium"),
+        ("Serum Potassium (K+)", "potassium"),
+        ("K+", "potassium"),
+        ("Platelets", "platelets"),
+        ("Platelet Count", "platelets"),
+    ],
+)
+def test_alias_normalization(raw_name: str, expected_key: str) -> None:
+    canonical, display = normalize_analyte_name(raw_name)
+    assert canonical == expected_key
+    assert display
+
+
+def test_unit_conversions_and_bounds() -> None:
+    # Vitamin D: nmol/L -> ng/mL (* 0.4)
+    vit_d = evaluate_reading("25-OH Vitamin D", 50.0, "nmol/L", ref_min=75.0, ref_max=250.0)
+    assert vit_d.unit == "ng/mL"
+    assert vit_d.value == pytest.approx(20.0)
+    assert vit_d.ref_min == pytest.approx(30.0)
+    assert vit_d.ref_max == pytest.approx(100.0)
+    assert vit_d.status == "LOW"
+
+    # Fasting Glucose: mmol/L -> mg/dL (* 18.018)
+    fbs = evaluate_reading("FBS", 5.8, "mmol/L", ref_min=3.9, ref_max=5.5)
+    assert fbs.unit == "mg/dL"
+    assert fbs.value == pytest.approx(104.5044)
+    assert fbs.ref_min == pytest.approx(70.2702)
+    assert fbs.ref_max == pytest.approx(99.099)
+    assert fbs.status == "HIGH"
+
+    # Lipids: cholesterol mmol/L -> mg/dL (* 38.67), triglycerides (* 88.57)
+    tc = evaluate_reading("Total Cholesterol", 5.0, "mmol/L", ref_min=None, ref_max=5.2)
+    assert tc.unit == "mg/dL"
+    assert tc.value == pytest.approx(193.35)
+    assert tc.ref_max == pytest.approx(201.084)
+    assert tc.status == "NORMAL"
+
+    tg = evaluate_reading("Triglycerides", 2.0, "mmol/L", ref_min=None, ref_max=1.7)
+    assert tg.unit == "mg/dL"
+    assert tg.value == pytest.approx(177.14)
+    assert tg.ref_max == pytest.approx(150.569)
+    assert tg.status == "HIGH"
+
+    # Platelets: lakh/cumm (* 100000) and 10^3/uL (* 1000) -> /uL
+    plt_lakh = evaluate_reading("Platelet Count", 1.65, "lakh/cumm", ref_min=1.5, ref_max=4.5)
+    assert plt_lakh.unit == "/uL"
+    assert plt_lakh.value == pytest.approx(165000.0)
+    assert plt_lakh.ref_min == pytest.approx(150000.0)
+    assert plt_lakh.ref_max == pytest.approx(450000.0)
+    assert plt_lakh.status == "BORDERLINE"  # 165000 <= 150000 + 0.05*(300000) = 165000
+
+    plt_k = evaluate_reading("Platelets", 220.0, "k/uL", ref_min=150.0, ref_max=450.0)
+    assert plt_k.unit == "/uL"
+    assert plt_k.value == pytest.approx(220000.0)
+    assert plt_k.status == "NORMAL"
+
+    # Potassium: mEq/L -> mmol/L (1:1)
+    k = evaluate_reading("K+", 4.2, "mEq/L", ref_min=3.5, ref_max=5.1)
+    assert k.unit == "mmol/L"
+    assert k.value == pytest.approx(4.2)
+    assert k.status == "NORMAL"
+
+
+def test_critical_after_conversion_and_priority() -> None:
+    assert set(CRITICAL_THRESHOLDS.keys()) == {"hemoglobin", "potassium", "fasting_glucose", "platelets"}
+
+    # Hemoglobin in g/L -> g/dL (* 0.1) BEFORE critical (< 7.0 or > 20.0)
+    hb_crit_low = evaluate_reading("Hb", 65.0, "g/L", ref_min=130.0, ref_max=170.0)
+    assert hb_crit_low.unit == "g/dL"
+    assert hb_crit_low.value == pytest.approx(6.5)
+    assert hb_crit_low.status == "CRITICAL"
+
+    hb_low_not_crit = evaluate_reading("Hb", 70.0, "g/L", ref_min=130.0, ref_max=170.0)
+    assert hb_low_not_crit.value == pytest.approx(7.0)
+    assert hb_low_not_crit.status == "LOW"
+
+    hb_crit_high = evaluate_reading("Haemoglobin", 205.0, "g/L", ref_min=130.0, ref_max=170.0)
+    assert hb_crit_high.value == pytest.approx(20.5)
+    assert hb_crit_high.status == "CRITICAL"
+
+    # Critical takes priority even when ref_min and ref_max are both None
+    k_crit = evaluate_reading("Potassium", 6.2, "mEq/L", ref_min=None, ref_max=None)
+    assert k_crit.status == "CRITICAL"
+
+    # Platelets critical thresholds (< 30000 or > 1000000 /uL)
+    plt_crit_low = evaluate_reading("Platelet Count", 0.25, "lakh/cumm", ref_min=1.5, ref_max=4.5)
+    assert plt_crit_low.value == pytest.approx(25000.0)
+    assert plt_crit_low.status == "CRITICAL"
+
+    plt_crit_high = evaluate_reading("Platelets", 1050.0, "10^3/uL", ref_min=150.0, ref_max=450.0)
+    assert plt_crit_high.value == pytest.approx(1050000.0)
+    assert plt_crit_high.status == "CRITICAL"
+
+    # Fasting glucose critical (< 45.0 or > 400.0 mg/dL)
+    glu_crit_low = evaluate_reading("Fasting Glucose", 2.0, "mmol/L", ref_min=3.9, ref_max=5.5)
+    assert glu_crit_low.value == pytest.approx(36.036)
+    assert glu_crit_low.status == "CRITICAL"
+
+
+def test_unknown_bounds_and_incompatible_units() -> None:
+    # Missing both bounds -> UNKNOWN (for non-critical reading)
+    no_bounds = evaluate_reading("TSH", 2.5, "mIU/L", ref_min=None, ref_max=None)
+    assert no_bounds.status == "UNKNOWN"
+
+    # Incompatible unit preserves raw value/bounds and NEVER triggers CRITICAL
+    bad_unit = evaluate_reading("Hemoglobin", 5.0, "mg/dL", ref_min=13.0, ref_max=17.0)
+    assert bad_unit.value == 5.0
+    assert bad_unit.unit == "mg/dL"
+    assert bad_unit.ref_min == 13.0
+    assert bad_unit.ref_max == 17.0
+    assert bad_unit.status == "UNKNOWN"
+
+    # Unrecognized unit for unmapped analyte -> UNKNOWN
+    unmapped = evaluate_reading("Experimental Marker", 12.5, "foo/bar", ref_min=1.0, ref_max=20.0)
+    assert unmapped.status == "UNKNOWN"
+
+    # Non-finite value -> UNKNOWN
+    nan_val = evaluate_reading("TSH", math.nan, "mIU/L", ref_min=0.4, ref_max=4.0)
+    assert nan_val.status == "UNKNOWN"
+
+
+def test_single_sided_bounds_never_borderline() -> None:
+    # Upper bound only: value inside [<= 40] must be NORMAL, never BORDERLINE
+    alt_near_top = evaluate_reading("ALT", 39.5, "U/L", ref_min=None, ref_max=40.0)
+    assert alt_near_top.status == "NORMAL"
+
+    alt_over = evaluate_reading("SGPT", 41.0, "U/L", ref_min=None, ref_max=40.0)
+    assert alt_over.status == "HIGH"
+
+    # Lower bound only: value inside [>= 40] must be NORMAL, never BORDERLINE
+    hdl_near_low = evaluate_reading("HDL", 40.5, "mg/dL", ref_min=40.0, ref_max=None)
+    assert hdl_near_low.status == "NORMAL"
+
+    hdl_under = evaluate_reading("HDL Cholesterol", 39.0, "mg/dL", ref_min=40.0, ref_max=None)
+    assert hdl_under.status == "LOW"
+
+
+def test_five_percent_borderline_boundaries() -> None:
+    # Span = 40 - 10 = 30 -> 5% margin = 1.5 -> borderline [10..11.5] and [38.5..40]
+    assert evaluate_reading("ALT", 10.0, "U/L", ref_min=10.0, ref_max=40.0).status == "BORDERLINE"
+    assert evaluate_reading("ALT", 11.5, "U/L", ref_min=10.0, ref_max=40.0).status == "BORDERLINE"
+    assert evaluate_reading("ALT", 11.51, "U/L", ref_min=10.0, ref_max=40.0).status == "NORMAL"
+    assert evaluate_reading("ALT", 38.49, "U/L", ref_min=10.0, ref_max=40.0).status == "NORMAL"
+    assert evaluate_reading("ALT", 38.5, "U/L", ref_min=10.0, ref_max=40.0).status == "BORDERLINE"
+    assert evaluate_reading("ALT", 40.0, "U/L", ref_min=10.0, ref_max=40.0).status == "BORDERLINE"
+
+    # IEEE-754 precision sensitive bounds: Potassium 3.5..5.1 (span=1.6, 5%=0.08 -> 3.58 / 5.02)
+    assert evaluate_reading("Potassium", 3.58, "mmol/L", ref_min=3.5, ref_max=5.1).status == "BORDERLINE"
+    assert evaluate_reading("Potassium", 5.02, "mmol/L", ref_min=3.5, ref_max=5.1).status == "BORDERLINE"
+    assert evaluate_reading("Potassium", 4.30, "mmol/L", ref_min=3.5, ref_max=5.1).status == "NORMAL"
