@@ -150,9 +150,18 @@ async function main() {
     assert.ok(report1Text.includes("Hemoglobin"));
     assert.ok(report1Text.includes("Vitamin D (25-OH)"));
     assert.ok(report1Text.includes("HbA1c"));
+    assert.ok(report1Text.includes("Attention Needed"));
     assert.match(report1Text, /Questions for Your Doctor/i);
     assert.ok(report1Text.includes("What factors could explain"));
     assert.match(report1Text, /Cross-Marker Pattern Summary/i);
+    // Unified Linear table: flagged biomarkers appear sorted above routine NORMAL readings
+    const tableText = await page.locator("table").innerText();
+    assert.ok(tableText.includes("Hemoglobin"));
+    assert.ok(tableText.includes("Total Cholesterol"));
+    assert.ok(
+      tableText.indexOf("Hemoglobin") < tableText.indexOf("Total Cholesterol"),
+      "Expected flagged Hemoglobin row before NORMAL Total Cholesterol row"
+    );
 
     // Verify Print Doctor Brief handler, ABDM FHIR R4 download, and Organ Panel toggle
     await page.evaluate(() => {
@@ -207,9 +216,11 @@ async function main() {
       "Fictional Lab C - Deccan Synthetic Clinical Lab"
     );
     const report3Text = await page.locator("main").innerText();
-    assert.ok(report3Text.includes("Normal & Unclassified Readings (5)"));
+    assert.ok(report3Text.includes("All (5)"));
+    assert.ok(report3Text.includes("Normal (5)"));
+    assert.ok(await page.locator("table tbody tr").count() >= 5);
 
-    // Verify biomarker search filter narrows routine readings table and clears cleanly
+    // Verify biomarker search filter narrows unified biomarker table and clears cleanly
     const searchInput = page.locator("#biomarker-search-input");
     await searchInput.fill("Cholesterol");
     const filteredText = await page.locator("main").innerText();
@@ -276,6 +287,17 @@ async function main() {
       () => document.querySelectorAll("#report-selector option").length === 3,
       { timeout: 10000 }
     );
+
+    // Verify zero horizontal overflow at both desktop (1280x900) and mobile (390x844) viewports
+    const desktopOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    assert.equal(desktopOverflow, false, "Unexpected horizontal overflow at desktop viewport");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    assert.equal(mobileOverflow, false, "Unexpected horizontal overflow at 390px mobile viewport");
 
     assert.deepEqual(pageErrors, [], `Uncaught page errors: ${pageErrors.join("; ")}`);
     assert.deepEqual(consoleErrors, [], `Browser console errors: ${consoleErrors.join("; ")}`);

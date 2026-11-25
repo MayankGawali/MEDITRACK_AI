@@ -148,19 +148,19 @@ export function MediTrackDashboard() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
-      <header className="no-print border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+    <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[#111111]">
+      <header className="no-print border-b border-[#E5E5E5] bg-white">
+        <div className="mx-auto flex max-w-[1200px] flex-col gap-4 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-sm font-bold text-white shadow-xs">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#111111] text-xs font-semibold tracking-tight text-white">
               MT
             </div>
             <div>
-              <h1 className="text-lg font-bold tracking-tight text-slate-900">
+              <h1 className="text-base font-bold tracking-tight text-[#111111]">
                 MediTrack
               </h1>
-              <p className="text-xs text-slate-500">
-                Clinical Lab Breakdown, ABDM FHIR Export &amp; Biomarker Trends
+              <p className="text-xs text-[#6B7280]">
+                Clinical lab breakdown and biomarker trends
               </p>
             </div>
           </div>
@@ -168,17 +168,17 @@ export function MediTrackDashboard() {
           <nav
             role="tablist"
             aria-label="MediTrack views"
-            className="inline-flex w-full overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-auto"
+            className="inline-flex w-full overflow-x-auto rounded-lg border border-[#E5E5E5] bg-[#FAFAFA] p-1 sm:w-auto"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "upload"}
               onClick={() => setActiveTab("upload")}
-              className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition ${
+              className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
                 activeTab === "upload"
-                  ? "bg-white text-teal-800 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "border border-[#E5E5E5] bg-white text-[#111111] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+                  : "border border-transparent text-[#6B7280] hover:text-[#111111]"
               }`}
             >
               Upload Report
@@ -188,15 +188,15 @@ export function MediTrackDashboard() {
               role="tab"
               aria-selected={activeTab === "breakdown"}
               onClick={() => setActiveTab("breakdown")}
-              className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition ${
+              className={`inline-flex items-center gap-2 whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
                 activeTab === "breakdown"
-                  ? "bg-white text-teal-800 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "border border-[#E5E5E5] bg-white text-[#111111] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+                  : "border border-transparent text-[#6B7280] hover:text-[#111111]"
               }`}
             >
               Report Breakdown
               {reports.length > 0 && (
-                <span className="rounded-full bg-teal-100 px-2 py-0.5 font-mono text-xs font-semibold text-teal-800">
+                <span className="rounded-md bg-[#F3F4F6] px-1.5 py-0.5 font-mono text-xs font-medium text-[#111111] tabular-nums">
                   {reports.length}
                 </span>
               )}
@@ -206,10 +206,10 @@ export function MediTrackDashboard() {
               role="tab"
               aria-selected={activeTab === "trends"}
               onClick={() => setActiveTab("trends")}
-              className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition ${
+              className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
                 activeTab === "trends"
-                  ? "bg-white text-teal-800 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "border border-[#E5E5E5] bg-white text-[#111111] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+                  : "border border-transparent text-[#6B7280] hover:text-[#111111]"
               }`}
             >
               Trend Tracker
@@ -218,7 +218,7 @@ export function MediTrackDashboard() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-16 sm:px-6">
+      <main className="mx-auto w-full max-w-[1200px] flex-1 px-6 pt-6 pb-16">
         {activeTab === "upload" && (
           <UploadReportTab onUploadSuccess={handleUploadSuccess} />
         )}
@@ -248,7 +248,7 @@ export function MediTrackDashboard() {
         )}
       </main>
 
-      <footer className="no-print border-t border-slate-200 bg-white px-4 py-5 pb-8 text-center text-xs text-slate-500">
+      <footer className="no-print border-t border-[#E5E5E5] bg-white px-6 py-4 text-center text-xs text-[#6B7280]">
         MediTrack is a local single-user educational tool and does not provide
         medical diagnoses or treatment recommendations.
       </footer>

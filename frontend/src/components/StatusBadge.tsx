@@ -3,19 +3,19 @@
 import type { BiomarkerStatus } from "@/lib/types";
 
 const STATUS_STYLES: Record<BiomarkerStatus, string> = {
-  CRITICAL: "bg-red-600 text-white border-red-700 font-semibold",
-  HIGH: "bg-rose-50 text-rose-800 border-rose-300 font-semibold",
-  LOW: "bg-sky-50 text-sky-800 border-sky-300 font-semibold",
-  BORDERLINE: "bg-amber-50 text-amber-900 border-amber-300 font-semibold",
-  NORMAL: "bg-emerald-50 text-emerald-800 border-emerald-300 font-medium",
-  UNKNOWN: "bg-slate-100 text-slate-700 border-slate-300 font-medium",
+  CRITICAL: "bg-[#FEF2F2] text-[#DC2626] border-[#FECACA] font-semibold",
+  HIGH: "bg-[#FFFBEB] text-[#D97706] border-[#FDE68A] font-semibold",
+  LOW: "bg-[#EFF6FF] text-[#2563EB] border-[#BFDBFE] font-semibold",
+  BORDERLINE: "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A] font-semibold",
+  NORMAL: "bg-[#F0FDF4] text-[#16A34A] border-[#BBF7D0] font-medium",
+  UNKNOWN: "bg-[#F9FAFB] text-[#6B7280] border-[#E5E5E5] font-medium",
 };
 
 export function StatusBadge({ status }: { status: BiomarkerStatus }) {
   const style = STATUS_STYLES[status] ?? STATUS_STYLES.UNKNOWN;
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs tracking-wide ${style}`}
+      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] leading-4 tracking-wide ${style}`}
     >
       {status}
     </span>
