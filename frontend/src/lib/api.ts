@@ -67,7 +67,7 @@ async function requestJson<T>(
       if (externalSignal?.aborted && !timedOut) {
         throw err;
       }
-      throw new Error("All 3 LLMs busy or timed out, please try again in 1 min.");
+      throw new Error("Gemini LLM busy or timed out, please try again in 1 min.");
     }
     throw new Error(
       `Unable to connect to MediTrack backend at ${API_BASE_URL}. Please ensure the API server is running.`

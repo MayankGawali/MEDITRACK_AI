@@ -14,7 +14,7 @@ from typing import Any
 
 import pymupdf as fitz
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import APIConnectionError, APITimeoutError, OpenAI
 from pydantic import BaseModel, Field, field_validator
 
 from clinical_engine import FLAGGED_STATUSES, EvaluatedReading, evaluate_reading
@@ -165,10 +165,10 @@ class ExtractionProviderError(RuntimeError):
 
 
 class AllProvidersFailedError(ExtractionProviderError):
-    """Raised when all configured cloud LLM providers fail sequentially."""
+    """Raised when the configured Gemini LLM provider fails."""
 
     def __init__(self, providers_tried: list[str]) -> None:
-        self.error = "All 3 LLMs busy, try again in 1 min"
+        self.error = "Gemini LLM busy or unavailable, try again in 1 min"
         self.providers_tried = list(providers_tried)
         super().__init__(self.error, status_code=503)
 
@@ -204,7 +204,7 @@ class ExtractedReadingItem(BaseModel):
 
 
 class ExtractedReportSchema(BaseModel):
-    """Structured extraction output returned by gemini-3.8-flash."""
+    """Structured extraction output returned by gemini-3.5-flash-lite."""
 
     lab_name: str | None = None
     report_date: str | None = None
@@ -504,28 +504,14 @@ def extract_pdf_selectable_text(pdf_bytes: bytes) -> str:
 
 
 def get_provider_chain() -> list[ProviderSpec]:
-    """Return the exact ordered 3-provider sequential fallback chain."""
+    """Return the Gemini-only provider configuration defaulting to gemini-3.5-flash-lite."""
     return [
-        ProviderSpec(
-            name="groq",
-            base_url="https://api.groq.com/openai/v1",
-            env_key="GROQ_API_KEY",
-            model=os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b").strip()
-            or "qwen/qwen3.8-27b",
-        ),
         ProviderSpec(
             name="gemini",
             base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
             env_key="GEMINI_API_KEY",
-            model=os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest").strip()
-            or "gemini-flash-lite-latest",
-        ),
-        ProviderSpec(
-            name="openrouter",
-            base_url="https://openrouter.ai/api/v1",
-            env_key="OPENROUTER_API_KEY",
-            model=os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3.5-super-vl:free").strip()
-            or "nvidia/nemotron-3.5-super-vl:free",
+            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+            or "gemini-3.5-flash-lite",
         ),
     ]
 
@@ -537,11 +523,11 @@ def _is_key_configured(env_key: str) -> bool:
 
 
 def llm_health_status() -> dict[str, bool]:
-    """Return boolean key availability per provider without ever returning key material."""
+    """Return boolean availability for Gemini while preserving the health JSON contract."""
     return {
-        "groq": _is_key_configured("GROQ_API_KEY"),
+        "groq": False,
         "gemini": _is_key_configured("GEMINI_API_KEY"),
-        "openrouter": _is_key_configured("OPENROUTER_API_KEY"),
+        "openrouter": False,
         "mock_ai": is_mock_ai_enabled(),
     }
 
@@ -603,7 +589,9 @@ def _strip_json_fences(raw_text: str) -> str:
 
 
 def _should_retry_provider_once(exc: Exception) -> bool:
-    """Allow at most 1 immediate retry only on transient server/rate errors, never timeouts or auth."""
+    """Allow at most 1 immediate retry on transient 429/500/503 or socket connection drops."""
+    if isinstance(exc, APIConnectionError) and not isinstance(exc, APITimeoutError):
+        return True
     status = _extract_http_status_code(exc)
     return status in {429, 500, 503}
 
@@ -615,12 +603,12 @@ def _call_openai_providers_sequentially(
     temperature: float = 0.0,
     required_key: str | None = None,
     provider_order: list[str] | None = None,
-    max_retries_per_provider: int = 0,
+    max_retries_per_provider: int = 1,
 ) -> tuple[Any, str]:
     """
-    Sequentially call Groq -> Gemini -> OpenRouter via OpenAI chat completions.
-    On 429, 503, 500, timeout, auth/model errors, or empty JSON, logs
-    '[provider] failed: [error]' and immediately advances without sleeping.
+    Call Gemini via OpenAI-compatible chat completions (gemini-3.5-flash-lite).
+    Allows up to 1 immediate retry on transient 429/500/503 responses; logs
+    '[provider] failed: [error]' cleanly on terminal failure.
     """
     chain = get_provider_chain()
     if provider_order:

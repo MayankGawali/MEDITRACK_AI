@@ -90,85 +90,18 @@ def test_crop_image_header_removes_top_15_percent() -> None:
     assert (r, g, b) == (255, 255, 255)
 
 
-def test_sequential_fallback_groq_to_gemini_to_openrouter(
-    isolated_env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def test_gemini_only_retry_on_429_and_pii_redaction(
+    isolated_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MOCK_AI", "false")
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_fake_1")
-    monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_fake_2")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test_fake_3")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_ignored_key")
+    monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_rotated_key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-ignored_key")
 
     calls_log: list[tuple[str, str, float]] = []
+    prompts_sent: list[str] = []
 
     class FakeHttpError(Exception):
-        def __init__(self, status_code: int, message: str):
-            super().__init__(message)
-            self.status_code = status_code
-
-    def fake_factory_1(spec: ai_extractor.ProviderSpec, api_key: str):
-        calls_log.append((spec.name, spec.model, ai_extractor.PROVIDER_TIMEOUT_SECONDS))
-
-        class _Client:
-            class chat:
-                class completions:
-                    @staticmethod
-                    def create(**_kwargs):
-                        if spec.name == "groq":
-                            raise FakeHttpError(429, "Rate limit exceeded gsk_secret_token")
-                        if spec.name == "gemini":
-                            content = json.dumps({
-                                "lab_name": "Kaveri Diagnostics",
-                                "report_date": "15-11-2025",
-                                "readings": [
-                                    {"raw_name": "Haemoglobin", "value": 15.0, "unit": "g/dL", "ref_min": 13.0, "ref_max": 17.0}
-                                ],
-                            })
-                            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
-                        raise AssertionError("OpenRouter must NOT be called after Gemini succeeds")
-
-        return _Client()
-
-    monkeypatch.setattr(ai_extractor, "_build_openai_client", fake_factory_1)
-
-    doc = fitz.open()
-    page = doc.new_page()
-    page.insert_text(
-        (50, 72),
-        (
-            "Kaveri Diagnostics\n"
-            "Report Date: 15-11-2025\n"
-            "Patient Name: Secret Patient\n"
-            "UHID: 888999\n"
-            "Phone: +91 98765 43210\n"
-            "Haemoglobin   15.0   g/dL   13.0 - 17.0\n"
-        ),
-    )
-    pdf_bytes = doc.tobytes()
-    doc.close()
-
-    with caplog.at_level("WARNING", logger="meditrack.extractor"):
-        res = ai_extractor.process_uploaded_report("normal_report.pdf", pdf_bytes, consent=True)
-
-    # Called sequentially (Groq once -> Gemini once), never OpenRouter, no sleeps
-    assert [c[0] for c in calls_log] == ["groq", "gemini"]
-    assert res.provider_used == "gemini"
-    assert res.readings[0].evaluated.status == "NORMAL"
-    assert res.readings[0].explanation is None
-    assert any("[groq] failed:" in rec.message for rec in caplog.records)
-    assert all("gsk_secret_token" not in rec.message for rec in caplog.records)
-
-
-def test_sequential_fallback_to_openrouter_and_pii_redaction(
-    isolated_env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setenv("MOCK_AI", "false")
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_fake_1")
-    monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_fake_2")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test_fake_3")
-
-    prompts_sent: list[tuple[str, str]] = []
-
-    class FakeServerError(Exception):
         def __init__(self, status_code: int, message: str):
             super().__init__(message)
             self.status_code = status_code
@@ -179,12 +112,12 @@ def test_sequential_fallback_to_openrouter_and_pii_redaction(
                 class completions:
                     @staticmethod
                     def create(*, model: str, messages, **_kwargs):
-                        prompts_sent.append((spec.name, str(messages)))
-                        if spec.name == "groq":
-                            raise TimeoutError("Request timed out after 30s")
-                        if spec.name == "gemini":
-                            # Empty JSON triggers immediate failover to OpenRouter
-                            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))])
+                        calls_log.append((spec.name, model, ai_extractor.PROVIDER_TIMEOUT_SECONDS))
+                        prompts_sent.append(str(messages))
+                        assert spec.name == "gemini"
+                        assert model == "gemini-3.5-flash-lite"
+                        if len(calls_log) == 1:
+                            raise FakeHttpError(429, "Rate limit exceeded")
                         if "Do NOT diagnose, prescribe" in str(messages):
                             content = json.dumps({
                                 "items": [{
@@ -217,42 +150,37 @@ def test_sequential_fallback_to_openrouter_and_pii_redaction(
     pdf_bytes = doc.tobytes()
     doc.close()
 
-    with caplog.at_level("WARNING", logger="meditrack.extractor"):
-        result = ai_extractor.process_uploaded_report("mixed.pdf", pdf_bytes, consent=True)
+    result = ai_extractor.process_uploaded_report("mixed.pdf", pdf_bytes, consent=True)
 
-    # First 3 calls are extraction (groq -> gemini -> openrouter), 4th call is explanation (openrouter first!)
-    assert [p[0] for p in prompts_sent] == ["groq", "gemini", "openrouter", "openrouter"]
-    for _prov, body in prompts_sent:
+    # First attempt 429s, 1 retry succeeds on gemini-3.5-flash-lite, 3rd call explains flagged SGPT
+    assert [c[0] for c in calls_log] == ["gemini", "gemini", "gemini"]
+    assert all(c[1] == "gemini-3.5-flash-lite" for c in calls_log)
+    for body in prompts_sent:
         assert "Secret Patient" not in body
-    assert result.provider_used == "openrouter"
+    assert result.provider_used == "gemini"
     assert result.readings[0].evaluated.status == "NORMAL"
     assert result.readings[0].explanation is None
     assert result.readings[1].evaluated.status == "HIGH"
     assert result.readings[1].explanation == "ALT (SGPT) is above the listed reference range."
     assert len(result.readings[1].doctor_questions) == 2
-    assert any("[groq] failed:" in rec.message for rec in caplog.records)
-    assert any("[gemini] failed:" in rec.message for rec in caplog.records)
 
 
-def test_all_three_providers_fail_raises_clean_error(
-    isolated_env, monkeypatch: pytest.MonkeyPatch
+def test_gemini_failure_raises_clean_error(
+    isolated_env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv("MOCK_AI", "false")
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_fake_1")
     monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_fake_2")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test_fake_3")
 
-    tried: list[str] = []
+    tried: list[tuple[str, str]] = []
 
     def fake_factory(spec: ai_extractor.ProviderSpec, api_key: str):
-        tried.append(spec.name)
-
         class _Client:
             class chat:
                 class completions:
                     @staticmethod
-                    def create(**_kwargs):
-                        err = Exception(f"{spec.name} HTTP 503 unavailable")
+                    def create(*, model: str, **_kwargs):
+                        tried.append((spec.name, model))
+                        err = Exception("Gemini HTTP 503 unavailable AQ.secret_token")
                         err.status_code = 503
                         raise err
 
@@ -266,13 +194,16 @@ def test_all_three_providers_fail_raises_clean_error(
     pdf_bytes = doc.tobytes()
     doc.close()
 
-    with pytest.raises(ai_extractor.AllProvidersFailedError) as exc_info:
-        ai_extractor.process_uploaded_report("fail.pdf", pdf_bytes, consent=True)
+    with caplog.at_level("WARNING", logger="meditrack.extractor"):
+        with pytest.raises(ai_extractor.AllProvidersFailedError) as exc_info:
+            ai_extractor.process_uploaded_report("fail.pdf", pdf_bytes, consent=True)
 
-    assert tried == ["groq", "gemini", "openrouter"]
+    assert tried == [("gemini", "gemini-3.5-flash-lite"), ("gemini", "gemini-3.5-flash-lite")]
     assert exc_info.value.status_code == 503
-    assert exc_info.value.error == "All 3 LLMs busy, try again in 1 min"
-    assert exc_info.value.providers_tried == ["groq", "gemini", "openrouter"]
+    assert exc_info.value.error == "Gemini LLM busy or unavailable, try again in 1 min"
+    assert exc_info.value.providers_tried == ["gemini"]
+    assert any("[gemini] failed:" in rec.message for rec in caplog.records)
+    assert all("AQ.secret_token" not in rec.message for rec in caplog.records)
     assert list(isolated_env["upload_dir"].iterdir()) == []
 
 
@@ -419,7 +350,7 @@ def test_explanation_fallback_when_explanations_fail_and_key_sanitization(
     doc.close()
 
     res = ai_extractor.process_uploaded_report("creatinine.pdf", pdf_bytes, consent=True)
-    assert res.provider_used == "groq"
+    assert res.provider_used == "gemini"
     assert res.readings[0].evaluated.status == "HIGH"
     assert res.readings[0].explanation is not None
     assert len(res.readings[0].doctor_questions) == 2
@@ -485,7 +416,7 @@ def test_compress_image_for_vision_and_five_page_scan_cap(isolated_env, monkeypa
 
     captured_image_urls: list[str] = []
     monkeypatch.setenv("MOCK_AI", "false")
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_fake_vision_key")
+    monkeypatch.setenv("GEMINI_API_KEY", "AQ.fake_vision_key")
 
     def capture_vision_factory(spec: ai_extractor.ProviderSpec, api_key: str):
         class _Client:

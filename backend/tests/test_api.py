@@ -276,19 +276,16 @@ def test_delete_report_cascade_and_upload_cleanup(client: TestClient, isolated_e
 def test_llm_health_and_all_providers_failed_contract(client: TestClient, monkeypatch) -> None:
     import ai_extractor
 
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_secret_val")
-    monkeypatch.setenv("GEMINI_API_KEY", "your_gemini_key_here")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "")
+    monkeypatch.setenv("GEMINI_API_KEY", "AQ.secret_val")
 
     health_resp = client.get("/api/llm-health")
     assert health_resp.status_code == 200
     body = health_resp.json()
-    assert body == {"groq": True, "gemini": False, "openrouter": False, "mock_ai": True}
-    assert "gsk_secret_val" not in health_resp.text
+    assert body == {"groq": False, "gemini": True, "openrouter": False, "mock_ai": True}
+    assert "AQ.secret_val" not in health_resp.text
 
     monkeypatch.setenv("MOCK_AI", "false")
     monkeypatch.setenv("GEMINI_API_KEY", "AQ.fake_2")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-fake_3")
 
     def failing_factory(spec, api_key):
         class _Client:
@@ -316,8 +313,8 @@ def test_llm_health_and_all_providers_failed_contract(client: TestClient, monkey
     )
     assert resp.status_code == 503
     assert resp.json() == {
-        "error": "All 3 LLMs busy, try again in 1 min",
-        "providers_tried": ["groq", "gemini", "openrouter"],
+        "error": "Gemini LLM busy or unavailable, try again in 1 min",
+        "providers_tried": ["gemini"],
     }
 
 

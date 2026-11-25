@@ -52,17 +52,15 @@ Edit `backend/.env`:
   ```
   Digital PDFs still run `PyMuPDF` extraction, line-level + regex PII scrubbing, Indian date parsing, and Python deterministic clinical range math. Scanned images/PDFs still execute the 15% top-header crop via `PyMuPDF` and return deterministic fixture readings.
 
-- **Live Cloud AI Mode (`Groq -> Gemini -> OpenRouter` Sequential Fallback via OpenAI-Compatible Client):**
+- **Live Cloud AI Mode (Gemini-Only `gemini-3.5-flash-lite` via OpenAI-Compatible Endpoint):**
   ```env
-  GROQ_API_KEY=your_groq_key_here
   GEMINI_API_KEY=your_gemini_key_here
-  OPENROUTER_API_KEY=your_openrouter_key_here
+  GEMINI_MODEL=gemini-3.5-flash-lite
   MOCK_AI=false
   ```
-  Optional model overrides (`GROQ_MODEL`, `GEMINI_MODEL`, `OPENROUTER_MODEL`) default to `qwen/qwen3.8-27b` (Groq), `gemini-flash-lite-latest` (Gemini OpenAI-compatible endpoint), and `nvidia/nemotron-3.5-super-vl:free` (OpenRouter).
-  - Extraction and optional plain-language explanations use the exact same `openai.OpenAI` chat completions payload sequentially across `groq -> gemini -> openrouter` with a strict `30s` timeout and zero sleeping (`429`, `503`, `500`, timeouts, auth errors, or empty JSON log `[provider] failed: [error]` and advance immediately).
-  - Successful uploads return `provider_used` (`"groq"`, `"gemini"`, `"openrouter"`, or `"mock"`) and display an `"Analyzed via ..."` badge in Report Breakdown.
-  - If all 3 providers fail, `POST /api/reports/upload` returns HTTP `503` with `{"error": "All 3 LLMs busy, try again in 1 min", "providers_tried": ["groq", "gemini", "openrouter"]}`.
+  - Extraction and optional plain-language explanations call Google Gemini (`gemini-3.5-flash-lite`) via the OpenAI-compatible chat completions endpoint with a `30s` timeout and at most `1` immediate retry on transient `429`/`500`/`503` responses.
+  - Successful uploads return `provider_used` (`"gemini"`, or `"mock"` when `MOCK_AI=true`) and display an `"Analyzed via Gemini"` badge in Report Breakdown.
+  - If Gemini fails, `POST /api/reports/upload` returns HTTP `503` with `{"error": "Gemini LLM busy or unavailable, try again in 1 min", "providers_tried": ["gemini"]}`.
   - Plain-language explanations are requested **only** for readings flagged as `CRITICAL`, `HIGH`, `LOW`, or `BORDERLINE` after deterministic Python clinical range evaluation.
 
 ---
