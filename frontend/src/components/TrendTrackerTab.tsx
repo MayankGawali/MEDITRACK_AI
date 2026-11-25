@@ -6,7 +6,6 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
-  ReferenceArea,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -113,6 +112,170 @@ function TrendTooltip({ active, payload, unit }: CustomTooltipProps) {
             {hasUpperOnly ? "Single upper limit reported" : "Single lower limit reported"}
           </p>
         )}
+      </div>
+    </div>
+  );
+}
+
+function FirstReportRangeGauge({
+  point,
+  displayName,
+  unit,
+}: {
+  point: ChartDatum;
+  displayName: string;
+  unit: string;
+}) {
+  const { value, ref_min, ref_max, status } = point;
+  const dotColor = DOT_COLOR_MAP[status] ?? "#0f766e";
+
+  if (ref_min === null && ref_max === null) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-lg font-semibold text-slate-900">
+              {displayName} — Baseline Reading
+            </h3>
+            <p className="text-xs text-slate-500">
+              {point.report_date} · {point.lab_name}
+            </p>
+          </div>
+          <StatusBadge status={status} />
+        </div>
+        <p className="mt-4 text-sm text-slate-600">
+          Measured{" "}
+          <span className="font-mono font-bold text-slate-900">
+            {formatNumericValue(value)} {unit}
+          </span>
+          . No printed reference bounds were included on this report. Upload a
+          second report to chart longitudinal changes over time.
+        </p>
+      </div>
+    );
+  }
+
+  let domainMin = 0;
+  let domainMax = 100;
+  let normalStartPct = 20;
+  let normalEndPct = 80;
+  let callout = "Measured relative to printed reference interval.";
+
+  if (ref_min !== null && ref_max !== null && ref_max > ref_min) {
+    const span = ref_max - ref_min;
+    const pad = Math.max(span * 0.4, Math.abs(value - ref_min) * 1.15 - span, 1);
+    domainMin = ref_min >= 0 ? Math.max(0, ref_min - pad) : ref_min - pad;
+    domainMax = Math.max(ref_max + pad, value + span * 0.12);
+    if (value < ref_min) {
+      domainMin = Math.min(domainMin, value - span * 0.12);
+      if (ref_min >= 0) domainMin = Math.max(0, domainMin);
+    }
+    const full = domainMax - domainMin || 1;
+    normalStartPct = ((ref_min - domainMin) / full) * 100;
+    normalEndPct = ((ref_max - domainMin) / full) * 100;
+
+    if (value < ref_min) {
+      callout = `${formatNumericValue(ref_min - value)} ${unit} below lower reference bound`;
+    } else if (value > ref_max) {
+      callout = `${formatNumericValue(value - ref_max)} ${unit} above upper reference bound`;
+    } else if (status === "BORDERLINE") {
+      callout = "Inside interval, within the 5% borderline threshold zone";
+    } else {
+      callout = "Well within the lab reference interval";
+    }
+  } else if (ref_min === null && ref_max !== null) {
+    domainMin = Math.min(0, value * 1.1);
+    domainMax = Math.max(ref_max * 1.45, value * 1.15, 1);
+    const full = domainMax - domainMin || 1;
+    normalStartPct = 0;
+    normalEndPct = ((ref_max - domainMin) / full) * 100;
+    callout =
+      value > ref_max
+        ? `${formatNumericValue(value - ref_max)} ${unit} above upper limit of ≤ ${formatNumericValue(ref_max)} ${unit}`
+        : `Within upper limit of ≤ ${formatNumericValue(ref_max)} ${unit}`;
+  } else if (ref_min !== null && ref_max === null) {
+    domainMin = ref_min >= 0 ? Math.max(0, Math.min(ref_min * 0.55, value * 0.85)) : Math.min(ref_min * 1.4, value * 1.1);
+    domainMax = Math.max(ref_min * 1.65, value * 1.2, domainMin + 1);
+    const full = domainMax - domainMin || 1;
+    normalStartPct = ((ref_min - domainMin) / full) * 100;
+    normalEndPct = 100;
+    callout =
+      value < ref_min
+        ? `${formatNumericValue(ref_min - value)} ${unit} below lower limit of ≥ ${formatNumericValue(ref_min)} ${unit}`
+        : `Meets lower threshold of ≥ ${formatNumericValue(ref_min)} ${unit}`;
+  }
+
+  const fullDomain = domainMax - domainMin || 1;
+  const markerPct = Math.min(98, Math.max(2, ((value - domainMin) / fullDomain) * 100));
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">
+            First-Report Reference Position Gauge
+          </p>
+          <h3 className="mt-1 text-lg font-semibold text-slate-900">
+            {displayName}
+          </h3>
+          <p className="text-xs text-slate-500">
+            {point.report_date} · {point.lab_name} · Ref Range:{" "}
+            <span className="font-mono font-medium text-slate-700">
+              {formatReferenceRange(ref_min, ref_max, unit)}
+            </span>
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span className="font-mono text-xl font-bold text-slate-900 tabular-nums">
+            {formatNumericValue(value)} {unit}
+          </span>
+          <StatusBadge status={status} />
+        </div>
+      </div>
+
+      <div className="mt-6">
+        <div className="relative h-6 w-full overflow-hidden rounded-full border border-slate-200 bg-rose-50/70">
+          {normalStartPct > 0 && ref_min !== null && (
+            <div
+              className="absolute inset-y-0 left-0 bg-sky-100/80"
+              style={{ width: `${normalStartPct}%` }}
+            />
+          )}
+          <div
+            className="absolute inset-y-0 border-x border-emerald-400/70 bg-emerald-100/90"
+            style={{
+              left: `${normalStartPct}%`,
+              width: `${Math.max(4, normalEndPct - normalStartPct)}%`,
+            }}
+          />
+          <div
+            aria-label={`Measured value ${formatNumericValue(value)} ${unit}`}
+            className="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-md"
+            style={{ left: `${markerPct}%`, backgroundColor: dotColor }}
+          />
+        </div>
+
+        <div className="mt-2 flex items-center justify-between font-mono text-[11px] text-slate-500">
+          <span>{formatNumericValue(domainMin)}</span>
+          {ref_min !== null && (
+            <span className="font-semibold text-emerald-800">
+              Min {formatNumericValue(ref_min)}
+            </span>
+          )}
+          {ref_max !== null && (
+            <span className="font-semibold text-emerald-800">
+              Max {formatNumericValue(ref_max)}
+            </span>
+          )}
+          <span>{formatNumericValue(domainMax)}</span>
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+        <span className="font-medium text-slate-800">{callout}</span>
+        <span className="text-slate-500">
+          Upload a follow-up report to unlock the multi-date trajectory chart.
+        </span>
       </div>
     </div>
   );
@@ -285,116 +448,112 @@ export function TrendTrackerTab({
 
       {!isLoading && trend && chartData.length > 0 && (
         <>
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-semibold text-slate-900">
-                  {trend.display_name}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Canonical Unit:{" "}
-                  <span className="font-mono font-medium text-slate-700">
-                    {trend.unit || "N/A"}
-                  </span>{" "}
-                  · {chartData.length} chronological reading
-                  {chartData.length === 1 ? "" : "s"}
-                </p>
+          {chartData.length === 1 ? (
+            <FirstReportRangeGauge
+              point={chartData[0]}
+              displayName={trend.display_name}
+              unit={trend.unit}
+            />
+          ) : (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-semibold text-slate-900">
+                    {trend.display_name}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Canonical Unit:{" "}
+                    <span className="font-mono font-medium text-slate-700">
+                      {trend.unit || "N/A"}
+                    </span>{" "}
+                    · {chartData.length} chronological readings
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-3 w-3 rounded-xs border border-emerald-500/60 bg-emerald-500/20" />
+                    Per-reading reference band
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-0.5 w-4 bg-teal-700" />
+                    Measured value
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-slate-500">
+                    <span className="inline-block h-2 w-2 rounded-full bg-emerald-600" />
+                    Normal
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-slate-500">
+                    <span className="inline-block h-2 w-2 rounded-full bg-amber-600" />
+                    Borderline
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-slate-500">
+                    <span className="inline-block h-2 w-2 rounded-full bg-rose-600" />
+                    High /
+                    <span className="inline-block h-2 w-2 rounded-full bg-sky-600" />
+                    Low
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-slate-500">
+                    <span className="inline-block h-2 w-2 rounded-full bg-red-600" />
+                    Critical
+                  </span>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block h-3 w-3 rounded-xs border border-emerald-500/60 bg-emerald-500/20" />
-                  Per-reading reference band
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block h-0.5 w-4 bg-teal-700" />
-                  Measured value
-                </span>
-                <span className="inline-flex items-center gap-1 text-slate-500">
-                  <span className="inline-block h-2 w-2 rounded-full bg-emerald-600" />
-                  Normal
-                </span>
-                <span className="inline-flex items-center gap-1 text-slate-500">
-                  <span className="inline-block h-2 w-2 rounded-full bg-amber-600" />
-                  Borderline
-                </span>
-                <span className="inline-flex items-center gap-1 text-slate-500">
-                  <span className="inline-block h-2 w-2 rounded-full bg-rose-600" />
-                  High /
-                  <span className="inline-block h-2 w-2 rounded-full bg-sky-600" />
-                  Low
-                </span>
-                <span className="inline-flex items-center gap-1 text-slate-500">
-                  <span className="inline-block h-2 w-2 rounded-full bg-red-600" />
-                  Critical
-                </span>
-              </div>
-            </div>
 
-            <div className="h-80 w-full min-w-0">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart
-                  data={chartData}
-                  margin={{ top: 12, right: 20, bottom: 8, left: 8 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis
-                    dataKey="report_date"
-                    tick={{ fontSize: 12, fill: "#475569" }}
-                    tickMargin={8}
-                  />
-                  <YAxis
-                    domain={yDomain}
-                    tick={{ fontSize: 12, fill: "#475569" }}
-                    width={64}
-                    label={
-                      trend.unit
-                        ? {
-                            value: trend.unit,
-                            angle: -90,
-                            position: "insideLeft",
-                            style: { fontSize: 12, fill: "#64748b" },
-                          }
-                        : undefined
-                    }
-                  />
-                  <Tooltip content={<TrendTooltip unit={trend.unit} />} />
-                  {chartData.length === 1 && chartData[0].ref_range && (
-                    <ReferenceArea
-                      y1={chartData[0].ref_range[0]}
-                      y2={chartData[0].ref_range[1]}
-                      fill="#10b981"
-                      fillOpacity={0.14}
+              <div className="h-80 w-full min-w-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart
+                    data={chartData}
+                    margin={{ top: 12, right: 20, bottom: 8, left: 8 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis
+                      dataKey="report_date"
+                      tick={{ fontSize: 12, fill: "#475569" }}
+                      tickMargin={8}
+                    />
+                    <YAxis
+                      domain={yDomain}
+                      tick={{ fontSize: 12, fill: "#475569" }}
+                      width={64}
+                      label={
+                        trend.unit
+                          ? {
+                              value: trend.unit,
+                              angle: -90,
+                              position: "insideLeft",
+                              style: { fontSize: 12, fill: "#64748b" },
+                            }
+                          : undefined
+                      }
+                    />
+                    <Tooltip content={<TrendTooltip unit={trend.unit} />} />
+                    <Area
+                      type="monotone"
+                      dataKey="ref_range"
                       stroke="#10b981"
                       strokeOpacity={0.55}
                       strokeDasharray="4 4"
+                      fill="#10b981"
+                      fillOpacity={0.14}
+                      name="Reference Range"
+                      connectNulls={false}
+                      isAnimationActive={false}
                     />
-                  )}
-                  <Area
-                    type="monotone"
-                    dataKey="ref_range"
-                    stroke="#10b981"
-                    strokeOpacity={0.55}
-                    strokeDasharray="4 4"
-                    fill="#10b981"
-                    fillOpacity={0.14}
-                    name="Reference Range"
-                    connectNulls={false}
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="value"
-                    stroke="#0f766e"
-                    strokeWidth={2.5}
-                    dot={<StatusTrendDot />}
-                    activeDot={{ r: 7, strokeWidth: 2, stroke: "#0f766e" }}
-                    name={trend.display_name}
-                    isAnimationActive={false}
-                  />
-                </ComposedChart>
-              </ResponsiveContainer>
+                    <Line
+                      type="monotone"
+                      dataKey="value"
+                      stroke="#0f766e"
+                      strokeWidth={2.5}
+                      dot={<StatusTrendDot />}
+                      activeDot={{ r: 7, strokeWidth: 2, stroke: "#0f766e" }}
+                      name={trend.display_name}
+                      isAnimationActive={false}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
             <table className="min-w-full divide-y divide-slate-200 text-left text-sm">

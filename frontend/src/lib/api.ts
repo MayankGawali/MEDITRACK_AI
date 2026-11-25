@@ -116,3 +116,12 @@ export async function fetchTrend(
     { cache: "no-store" }
   );
 }
+
+export async function fetchReportFhirBundle(
+  reportId: number
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `${API_BASE_URL}/api/reports/${reportId}/fhir`,
+    { cache: "no-store" }
+  );
+}

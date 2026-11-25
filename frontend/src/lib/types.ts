@@ -15,6 +15,8 @@ export interface Reading {
   ref_min: number | null;
   ref_max: number | null;
   status: BiomarkerStatus;
+  panel?: string;
+  loinc_code?: string | null;
   explanation: string | null;
   doctor_questions: string[];
 }
@@ -27,6 +29,7 @@ export interface ReportDetail {
   provider_used?: string | null;
   disclaimer: string;
   critical_alerts: string[];
+  clinical_summary?: string[];
   readings: Reading[];
 }
 
@@ -106,3 +109,14 @@ export const FLAGGED_STATUS_SET: ReadonlySet<BiomarkerStatus> = new Set([
   "LOW",
   "BORDERLINE",
 ]);
+
+export const ORGAN_PANELS: readonly string[] = [
+  "Lipid Profile",
+  "Thyroid Panel",
+  "Complete Blood Count (CBC)",
+  "Liver Function (LFT)",
+  "Kidney Function (KFT)",
+  "Glycemic & Metabolic",
+  "Vitamins & Hormones",
+  "Other / Ratios",
+];

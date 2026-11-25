@@ -319,3 +319,63 @@ def test_llm_health_and_all_providers_failed_contract(client: TestClient, monkey
         "error": "All 3 LLMs busy, try again in 1 min",
         "providers_tried": ["groq", "gemini", "openrouter"],
     }
+
+
+def test_abdm_fhir_r4_export_and_clinical_summary_persistence(client: TestClient) -> None:
+    pdf_bytes = _build_pdf_bytes([
+        "Lab Name: Apollo Precision Diagnostics",
+        "Patient Name: Arjun Mehta",
+        "Phone: +91-9811122233",
+        "Report Date: 15-11-2025",
+        "Haemoglobin | 10.6 | g/dL | 13.0 - 17.0",
+        "25-OH Vitamin D | 14.0 | ng/mL | 30.0 - 100.0",
+        "Total Cholesterol | 168 | mg/dL | < 170",
+        "SGOT/SGPT Ratio | 1.1 | ratio | 0.8 - 1.5",
+    ])
+    upload_resp = client.post(
+        "/api/reports/upload",
+        files={"file": ("fhir_test.pdf", pdf_bytes, "application/pdf")},
+        data={"consent": "true"},
+    )
+    assert upload_resp.status_code == 200
+    uploaded = upload_resp.json()
+    report_id = uploaded["report_id"]
+
+    # Cross-marker clinical summary populated & persisted on detail endpoint
+    assert len(uploaded["clinical_summary"]) == 3
+    detail = client.get(f"/api/reports/{report_id}").json()
+    assert detail["clinical_summary"] == uploaded["clinical_summary"]
+
+    by_key = {r["canonical_name"]: r for r in detail["readings"]}
+    assert "ast_alt_ratio" in by_key
+    assert "ast" not in by_key
+    assert by_key["ast_alt_ratio"]["panel"] == "Other / Ratios"
+    assert by_key["total_cholesterol"]["panel"] == "Lipid Profile"
+    assert by_key["total_cholesterol"]["status"] == "NORMAL"
+    assert by_key["hemoglobin"]["loinc_code"] is not None
+
+    # Export de-identified ABDM / HL7 FHIR R4 Bundle
+    fhir_resp = client.get(f"/api/reports/{report_id}/fhir")
+    assert fhir_resp.status_code == 200
+    assert "Arjun Mehta" not in fhir_resp.text
+    assert "+91-9811122233" not in fhir_resp.text
+
+    bundle = fhir_resp.json()
+    assert bundle["resourceType"] == "Bundle"
+    assert bundle["type"] == "collection"
+    resources = [entry["resource"] for entry in bundle["entry"]]
+    diag_reports = [r for r in resources if r["resourceType"] == "DiagnosticReport"]
+    observations = [r for r in resources if r["resourceType"] == "Observation"]
+    assert len(diag_reports) == 1
+    assert diag_reports[0]["subject"]["display"] == "De-identified Patient"
+    assert len(observations) == len(detail["readings"])
+
+    chol_obs = next(o for o in observations if o["code"]["text"] == "Total Cholesterol")
+    assert any(c.get("system") == "http://loinc.org" and c.get("code") for c in chol_obs["code"]["coding"])
+    assert chol_obs["valueQuantity"]["system"] == "http://unitsofmeasure.org"
+    # Single-sided < 170 must only set high bound in FHIR referenceRange
+    assert chol_obs["referenceRange"] == [
+        {"high": {"value": 170.0, "unit": "mg/dL", "system": "http://unitsofmeasure.org", "code": "mg/dL"}}
+    ]
+
+    assert client.get("/api/reports/999999/fhir").status_code == 404

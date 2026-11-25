@@ -276,3 +276,62 @@ def test_five_percent_borderline_boundaries() -> None:
     assert evaluate_reading("Potassium", 3.58, "mmol/L", ref_min=3.5, ref_max=5.1).status == "BORDERLINE"
     assert evaluate_reading("Potassium", 5.02, "mmol/L", ref_min=3.5, ref_max=5.1).status == "BORDERLINE"
     assert evaluate_reading("Potassium", 4.30, "mmol/L", ref_min=3.5, ref_max=5.1).status == "NORMAL"
+
+
+def test_ratio_and_index_isolation_never_collapses_to_single_analytes():
+    from clinical_engine import get_biomarker_panel, get_loinc_code, normalize_analyte_name
+
+    ratio_cases = [
+        ("SGOT/SGPT Ratio", "ast_alt_ratio"),
+        ("AST / ALT Ratio", "ast_alt_ratio"),
+        ("LDL/HDL Ratio", "ldl_hdl_ratio"),
+        ("Total CHOL/HDL Ratio", "tc_hdl_ratio"),
+        ("TC / HDL Cholesterol Ratio", "tc_hdl_ratio"),
+        ("TG/HDL Ratio", "tg_hdl_ratio"),
+        ("Albumin/Globulin Ratio", "ag_ratio"),
+        ("A/G Ratio", "ag_ratio"),
+        ("BUN/Creatinine Ratio", "bun_creatinine_ratio"),
+        ("Mentzer Index", "mentzer_index"),
+        ("RDWI", "rdwi"),
+        ("Green and King Index", "green_king_index"),
+    ]
+    for raw_name, expected_key in ratio_cases:
+        canonical, _ = normalize_analyte_name(raw_name)
+        assert canonical == expected_key
+        assert get_biomarker_panel(canonical) == "Other / Ratios"
+
+    # Unknown composite ratios must stay distinct unknown keys rather than matching "ast" or "ldl"
+    unknown_ratio_key, _ = normalize_analyte_name("SGOT / ALP Ratio")
+    assert unknown_ratio_key not in {"ast", "alp", "alt", "ldl", "hdl", "total_cholesterol", "albumin"}
+
+    # Equivalent slash-separated names for the SAME analyte still resolve cleanly
+    same_analyte_key, _ = normalize_analyte_name("SGPT / ALT")
+    assert same_analyte_key == "alt"
+    assert get_biomarker_panel("alt") == "Liver Function (LFT)"
+    assert get_loinc_code("alt") is not None
+
+
+def test_single_sided_bounds_never_borderline_and_panel_loinc_metadata():
+    from clinical_engine import ORGAN_PANELS, get_biomarker_panel, get_loinc_code
+
+    # Unbounded lower side (< 170): 168 is very close to 170 but must stay NORMAL, not BORDERLINE
+    chol = evaluate_reading("Total Cholesterol", 168.0, "mg/dL", ref_min=None, ref_max=170.0)
+    assert chol.status == "NORMAL"
+    assert chol.panel == "Lipid Profile"
+    assert chol.loinc_code is not None
+
+    # Unbounded upper side (> 45): 46 is very close to 45 but must stay NORMAL, not BORDERLINE
+    hdl = evaluate_reading("HDL", 46.0, "mg/dL", ref_min=45.0, ref_max=None)
+    assert hdl.status == "NORMAL"
+    assert hdl.panel == "Lipid Profile"
+    assert hdl.loinc_code is not None
+
+    assert len(ORGAN_PANELS) >= 7
+    assert get_biomarker_panel("tsh") == "Thyroid Panel"
+    assert get_biomarker_panel("hemoglobin") == "Complete Blood Count (CBC)"
+    assert get_biomarker_panel("creatinine") == "Kidney Function (KFT)"
+    assert get_biomarker_panel("hba1c") == "Glycemic & Metabolic"
+    assert get_biomarker_panel("vitamin_d") == "Vitamins & Hormones"
+    assert get_biomarker_panel("unmapped_custom_marker") == "Other / Ratios"
+    assert get_loinc_code("unmapped_custom_marker") is None
+

@@ -100,7 +100,10 @@ async function main() {
     ...(executablePath ? { executablePath } : {}),
   });
 
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    acceptDownloads: true,
+  });
   const page = await context.newPage();
 
   const consoleErrors = [];
@@ -149,6 +152,40 @@ async function main() {
     assert.ok(report1Text.includes("HbA1c"));
     assert.match(report1Text, /Questions for Your Doctor/i);
     assert.ok(report1Text.includes("What factors could explain"));
+    assert.match(report1Text, /Cross-Marker Pattern Summary/i);
+
+    // Verify Print Doctor Brief handler, ABDM FHIR R4 download, and Organ Panel toggle
+    await page.evaluate(() => {
+      window.__meditrackPrinted = false;
+      window.print = () => {
+        window.__meditrackPrinted = true;
+      };
+    });
+    await page.getByRole("button", { name: "Print / Save Doctor Brief" }).click();
+    assert.equal(await page.evaluate(() => window.__meditrackPrinted), true);
+
+    const [fhirResponse, fhirDownload] = await Promise.all([
+      page.waitForResponse((res) => res.url().includes("/fhir") && res.request().method() === "GET"),
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export FHIR R4" }).click(),
+    ]);
+    assert.equal(fhirResponse.status(), 200);
+    assert.match(fhirDownload.suggestedFilename(), /^meditrack_fhir_2025-11-15\.json$/);
+    const fhirJson = await fhirResponse.json();
+    assert.equal(fhirJson.resourceType, "Bundle");
+    assert.ok(Array.isArray(fhirJson.entry) && fhirJson.entry.length >= 6);
+    assert.ok(!JSON.stringify(fhirJson).includes("Rahul Sharma"));
+
+    await page.getByRole("button", { name: "By Severity" }).click();
+    await page.getByRole("button", { name: "Grouped by Organ Panel" }).click();
+    const panelText = await page.locator("main").innerText();
+    assert.match(panelText, /Complete Blood Count \(CBC\)/i);
+    assert.match(panelText, /Vitamins & Hormones/i);
+
+    // With only Report 1 uploaded (1 reading per biomarker), Trend Tracker must show single-point gauge
+    await page.getByRole("tab", { name: /Trend Tracker/i }).click();
+    await page.getByText("First-Report Reference Position Gauge").waitFor({ timeout: 10000 });
+    await page.getByRole("tab", { name: /Report Breakdown/i }).click();
 
     // Upload Report 2 (15 May 2026 -> 2026-05-15, BORDERLINE ALT: 54 U/L + doctor questions)
     await uploadFixture(
@@ -171,6 +208,14 @@ async function main() {
     );
     const report3Text = await page.locator("main").innerText();
     assert.ok(report3Text.includes("Normal & Unclassified Readings (5)"));
+
+    // Verify biomarker search filter narrows routine readings table and clears cleanly
+    const searchInput = page.locator("#biomarker-search-input");
+    await searchInput.fill("Cholesterol");
+    const filteredText = await page.locator("main").innerText();
+    assert.ok(filteredText.includes("Total Cholesterol"));
+    assert.ok(!filteredText.includes("ALT (SGPT)"));
+    await searchInput.fill("");
 
     // Upload Fixture 4 (report_3_scanned.jpg -> vision/crop path, date_inferred=true)
     const now = new Date();

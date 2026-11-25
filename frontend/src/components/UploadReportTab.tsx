@@ -119,7 +119,7 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
     }
     if (!consent) {
       setErrorMessage(
-        "Explicit privacy consent is required before sending a report to Gemini AI."
+        "Explicit privacy consent is required before sending a report to cloud AI."
       );
       return;
     }
@@ -267,14 +267,15 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
               />
               <span className="text-sm leading-relaxed text-slate-700">
                 <strong className="font-semibold text-slate-900">
-                  Privacy &amp; Gemini AI Processing Consent:
+                  Privacy &amp; Cloud AI Processing Consent:
                 </strong>{" "}
                 I understand that patient identity headers, phone numbers,
                 emails, and government IDs (or the top 15% header band on
-                scanned images) are stripped before de-identified text or
-                cropped images are processed via Google Gemini AI. All status
-                classifications are computed deterministically, and outputs are
-                educational only.
+                scanned images) are stripped locally before de-identified text or
+                cropped images are processed sequentially via Groq, Gemini, or
+                OpenRouter AI. Raw uploaded files are deleted immediately after
+                analysis, all status classifications are computed
+                deterministically, and outputs are educational only.
               </span>
             </label>
           </div>

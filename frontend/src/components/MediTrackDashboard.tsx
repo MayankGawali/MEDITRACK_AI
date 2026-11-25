@@ -148,8 +148,8 @@ export function MediTrackDashboard() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="border-b border-slate-200 bg-white">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+      <header className="no-print border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-sm font-bold text-white shadow-xs">
@@ -160,7 +160,7 @@ export function MediTrackDashboard() {
                 MediTrack
               </h1>
               <p className="text-xs text-slate-500">
-                Local Lab Breakdown &amp; Deterministic Biomarker Tracker
+                Clinical Lab Breakdown, ABDM FHIR Export &amp; Biomarker Trends
               </p>
             </div>
           </div>
@@ -218,7 +218,7 @@ export function MediTrackDashboard() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-16 sm:px-6">
         {activeTab === "upload" && (
           <UploadReportTab onUploadSuccess={handleUploadSuccess} />
         )}
@@ -248,7 +248,7 @@ export function MediTrackDashboard() {
         )}
       </main>
 
-      <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
+      <footer className="no-print border-t border-slate-200 bg-white px-4 py-5 pb-8 text-center text-xs text-slate-500">
         MediTrack is a local single-user educational tool and does not provide
         medical diagnoses or treatment recommendations.
       </footer>

@@ -438,3 +438,124 @@ def test_spoofed_magic_bytes_rejected(isolated_env) -> None:
     with pytest.raises(ai_extractor.ExtractionInputError) as exc_info:
         ai_extractor.validate_and_save_upload("fake.pdf", b"not actually a pdf payload")
     assert exc_info.value.status_code == 400
+
+
+def test_parse_single_sided_and_parenthesized_range_bounds() -> None:
+    assert ai_extractor._parse_range_bounds("< 170 mg/dL") == (None, 170.0)
+    assert ai_extractor._parse_range_bounds("<= 90") == (None, 90.0)
+    assert ai_extractor._parse_range_bounds("> 45 mg/dL") == (45.0, None)
+    assert ai_extractor._parse_range_bounds(">= 30.5 U/L") == (30.5, None)
+    assert ai_extractor._parse_range_bounds("(13.0 - 17.0)") == (13.0, 17.0)
+    assert ai_extractor._parse_range_bounds("13.0 - 17.0 g/dL") == (13.0, 17.0)
+
+
+def test_compress_image_for_vision_and_five_page_scan_cap(isolated_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Build a 2400x1600 RGBA PNG image -> must resize to <= 1500px wide RGB JPEG
+    big_doc = fitz.open()
+    big_page = big_doc.new_page(width=1200, height=800)
+    big_page.insert_text((80, 100), "Patient Name: Rahul Sharma\nHaemoglobin: 13.5 g/dL")
+    big_pix = big_page.get_pixmap(matrix=fitz.Matrix(2.0, 2.0), alpha=True)
+    big_png = big_pix.tobytes("png")
+    big_doc.close()
+    assert big_pix.width == 2400
+
+    compressed = ai_extractor.compress_image_for_vision(big_png, max_width=1500, quality=82)
+    assert compressed.startswith(b"\xff\xd8\xff")
+    check_pix = fitz.Pixmap(compressed)
+    assert check_pix.width == 1500
+    assert check_pix.height == 1000
+    assert check_pix.n == 3
+
+    # Build a 7-page image-only (scanned) PDF -> must cap at MAX_SCAN_PAGES (5) JPEG images
+    scan_doc = fitz.open()
+    for idx in range(7):
+        p = scan_doc.new_page()
+        # Rasterize text into embedded JPEG page so embedded text layer is empty and PDF stays < 10 MB
+        tmp = fitz.open()
+        tp = tmp.new_page()
+        tp.insert_text((50, 120), f"Page {idx + 1}: Haemoglobin 13.5 g/dL (13.0 - 17.0)")
+        img_bytes = tp.get_pixmap(dpi=96).tobytes("jpeg", jpg_quality=75)
+        tmp.close()
+        p.insert_image(p.rect, stream=img_bytes)
+    seven_page_pdf = scan_doc.tobytes()
+    scan_doc.close()
+
+    rendered = ai_extractor.render_pdf_pages_cropped(seven_page_pdf)
+    assert len(rendered) == 5
+
+    captured_image_urls: list[str] = []
+    monkeypatch.setenv("MOCK_AI", "false")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_fake_vision_key")
+
+    def capture_vision_factory(spec: ai_extractor.ProviderSpec, api_key: str):
+        class _Client:
+            class chat:
+                class completions:
+                    @staticmethod
+                    def create(*, model: str, messages, **_kwargs):
+                        if not captured_image_urls:
+                            for msg in messages:
+                                if isinstance(msg.get("content"), list):
+                                    for part in msg["content"]:
+                                        if part.get("type") == "image_url":
+                                            captured_image_urls.append(part["image_url"]["url"])
+                            content = (
+                                '{"lab_name": "Scan Lab", "report_date": "2026-05-15", "readings": '
+                                '[{"raw_name": "Haemoglobin", "value": "13.5", "unit": "g/dL", "ref_min": 13.0, "ref_max": 17.0}]}'
+                            )
+                        else:
+                            content = '{"explanations": [], "clinical_summary": []}'
+                        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+        return _Client()
+
+    monkeypatch.setattr(ai_extractor, "_build_openai_client", capture_vision_factory)
+    result = ai_extractor.process_uploaded_report("seven_pages.pdf", seven_page_pdf, consent=True)
+    assert len(captured_image_urls) == 5
+    assert all(url.startswith("data:image/jpeg;base64,") for url in captured_image_urls)
+    assert len(result.readings) == 1
+    assert list(isolated_env["upload_dir"].iterdir()) == []
+
+
+def test_cross_marker_clinical_summary_and_temp_cleanup_on_failure(
+    isolated_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MOCK_AI", "true")
+    doc = fitz.open()
+    p = doc.new_page()
+    p.insert_text(
+        (50, 72),
+        "Sahyadri Lab\nDate: 15-11-2025\n"
+        "Haemoglobin: 10.6 g/dL (13.0 - 17.0)\n"
+        "25-OH Vitamin D: 14.0 ng/mL (30.0 - 100.0)\n"
+        "Total Cholesterol: 168 mg/dL (< 170)\n",
+    )
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    res = ai_extractor.process_uploaded_report("multi_flagged.pdf", pdf_bytes, consent=True)
+    assert len(res.clinical_summary) == 3
+    assert any("flagged" in bullet.lower() or "non-diagnostic" in bullet.lower() for bullet in res.clinical_summary)
+
+    # Also verify raw upload file is cleaned up even if all LLM providers fail
+    monkeypatch.setenv("MOCK_AI", "false")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_fail")
+    monkeypatch.setenv("GEMINI_API_KEY", "AQ.fail")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-fail")
+
+    def always_fail(spec: ai_extractor.ProviderSpec, api_key: str):
+        class _Client:
+            class chat:
+                class completions:
+                    @staticmethod
+                    def create(**_kwargs):
+                        err = Exception("HTTP 503 down")
+                        err.status_code = 503
+                        raise err
+
+        return _Client()
+
+    monkeypatch.setattr(ai_extractor, "_build_openai_client", always_fail)
+    with pytest.raises(ai_extractor.AllProvidersFailedError):
+        ai_extractor.process_uploaded_report("should_clean.pdf", pdf_bytes, consent=True)
+    assert list(isolated_env["upload_dir"].iterdir()) == []

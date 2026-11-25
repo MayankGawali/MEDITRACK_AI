@@ -58,8 +58,13 @@ def init_db(target_engine=None) -> None:
     if str(resolved_engine.url).startswith("sqlite"):
         with resolved_engine.begin() as conn:
             cols = {row[1] for row in conn.execute(text("PRAGMA table_info(reports)")).fetchall()}
-            if cols and "provider_used" not in cols:
-                conn.execute(text("ALTER TABLE reports ADD COLUMN provider_used VARCHAR(32)"))
+            if cols:
+                if "provider_used" not in cols:
+                    conn.execute(text("ALTER TABLE reports ADD COLUMN provider_used VARCHAR(32)"))
+                if "clinical_summary" not in cols:
+                    conn.execute(
+                        text("ALTER TABLE reports ADD COLUMN clinical_summary TEXT NOT NULL DEFAULT '[]'")
+                    )
 
 
 def get_db() -> Generator[Session, None, None]:

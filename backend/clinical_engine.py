@@ -40,6 +40,18 @@ DISPLAY_NAMES: dict[str, str] = {
     "uric_acid": "Uric Acid",
     "bilirubin_total": "Total Bilirubin",
     "alp": "Alkaline Phosphatase (ALP)",
+    "albumin": "Serum Albumin",
+    "bun": "Blood Urea Nitrogen (BUN)",
+    # Calculated Ratios & Hematologic Indices (never map to single analytes)
+    "ast_alt_ratio": "AST / ALT (SGOT/SGPT) Ratio",
+    "ldl_hdl_ratio": "LDL / HDL Ratio",
+    "tc_hdl_ratio": "Total Cholesterol / HDL Ratio",
+    "tg_hdl_ratio": "Triglyceride / HDL Ratio",
+    "ag_ratio": "Albumin / Globulin Ratio",
+    "bun_creatinine_ratio": "BUN / Creatinine Ratio",
+    "mentzer_index": "Mentzer Index",
+    "rdwi": "RDWI",
+    "green_king_index": "Green & King Index",
 }
 
 CANONICAL_UNITS: dict[str, str] = {
@@ -68,6 +80,118 @@ CANONICAL_UNITS: dict[str, str] = {
     "uric_acid": "mg/dL",
     "bilirubin_total": "mg/dL",
     "alp": "U/L",
+    "albumin": "g/dL",
+    "bun": "mg/dL",
+    "ast_alt_ratio": "ratio",
+    "ldl_hdl_ratio": "ratio",
+    "tc_hdl_ratio": "ratio",
+    "tg_hdl_ratio": "ratio",
+    "ag_ratio": "ratio",
+    "bun_creatinine_ratio": "ratio",
+    "mentzer_index": "index",
+    "rdwi": "index",
+    "green_king_index": "index",
+}
+
+ORGAN_PANELS: tuple[str, ...] = (
+    "Lipid Profile",
+    "Thyroid Panel",
+    "Complete Blood Count (CBC)",
+    "Liver Function (LFT)",
+    "Kidney Function (KFT)",
+    "Glycemic & Metabolic",
+    "Vitamins & Hormones",
+    "Other / Ratios",
+)
+
+PANEL_BY_CANONICAL: dict[str, str] = {
+    "total_cholesterol": "Lipid Profile",
+    "ldl": "Lipid Profile",
+    "hdl": "Lipid Profile",
+    "triglycerides": "Lipid Profile",
+    "vldl": "Lipid Profile",
+    "tsh": "Thyroid Panel",
+    "free_t3": "Thyroid Panel",
+    "free_t4": "Thyroid Panel",
+    "hemoglobin": "Complete Blood Count (CBC)",
+    "platelets": "Complete Blood Count (CBC)",
+    "wbc": "Complete Blood Count (CBC)",
+    "rbc": "Complete Blood Count (CBC)",
+    "pcv": "Complete Blood Count (CBC)",
+    "mcv": "Complete Blood Count (CBC)",
+    "alt": "Liver Function (LFT)",
+    "ast": "Liver Function (LFT)",
+    "alp": "Liver Function (LFT)",
+    "bilirubin_total": "Liver Function (LFT)",
+    "albumin": "Liver Function (LFT)",
+    "creatinine": "Kidney Function (KFT)",
+    "uric_acid": "Kidney Function (KFT)",
+    "potassium": "Kidney Function (KFT)",
+    "bun": "Kidney Function (KFT)",
+    "hba1c": "Glycemic & Metabolic",
+    "fasting_glucose": "Glycemic & Metabolic",
+    "vitamin_d": "Vitamins & Hormones",
+    "vitamin_b12": "Vitamins & Hormones",
+    "ast_alt_ratio": "Other / Ratios",
+    "ldl_hdl_ratio": "Other / Ratios",
+    "tc_hdl_ratio": "Other / Ratios",
+    "tg_hdl_ratio": "Other / Ratios",
+    "ag_ratio": "Other / Ratios",
+    "bun_creatinine_ratio": "Other / Ratios",
+    "mentzer_index": "Other / Ratios",
+    "rdwi": "Other / Ratios",
+    "green_king_index": "Other / Ratios",
+}
+
+LOINC_CODES: dict[str, str] = {
+    "hemoglobin": "718-7",
+    "hba1c": "4548-4",
+    "total_cholesterol": "2093-3",
+    "ldl": "13457-7",
+    "hdl": "2085-9",
+    "triglycerides": "2571-8",
+    "vldl": "13458-5",
+    "tsh": "3016-3",
+    "free_t3": "3051-0",
+    "free_t4": "3024-7",
+    "vitamin_d": "1989-3",
+    "vitamin_b12": "2132-9",
+    "alt": "1742-6",
+    "ast": "1920-8",
+    "alp": "6768-6",
+    "bilirubin_total": "1975-2",
+    "albumin": "1751-7",
+    "creatinine": "2160-0",
+    "uric_acid": "3084-1",
+    "potassium": "2823-3",
+    "bun": "3094-0",
+    "fasting_glucose": "1558-6",
+    "platelets": "777-3",
+    "wbc": "6690-2",
+    "rbc": "789-8",
+    "pcv": "4544-3",
+    "mcv": "787-2",
+    "ag_ratio": "1759-0",
+    "bun_creatinine_ratio": "3097-3",
+    "tc_hdl_ratio": "9830-1",
+    "ldl_hdl_ratio": "11054-4",
+}
+
+UCUM_UNITS: dict[str, str] = {
+    "g/dL": "g/dL",
+    "%": "%",
+    "U/L": "U/L",
+    "ng/mL": "ng/mL",
+    "pg/mL": "pg/mL",
+    "mg/dL": "mg/dL",
+    "mIU/L": "m[IU]/L",
+    "ng/dL": "ng/dL",
+    "mmol/L": "mmol/L",
+    "/uL": "/uL",
+    "10^6/uL": "10*6/uL",
+    "fL": "fL",
+    "ratio": "{ratio}",
+    "index": "{index}",
 }
 
 ALIAS_TO_CANONICAL: dict[str, str] = {
@@ -219,6 +343,57 @@ ALIAS_TO_CANONICAL: dict[str, str] = {
     "serum uric acid": "uric_acid",
     "s. uric acid": "uric_acid",
     "urate": "uric_acid",
+    "bun": "bun",
+    "blood urea nitrogen": "bun",
+    "urea nitrogen": "bun",
+    # Liver protein
+    "albumin": "albumin",
+    "serum albumin": "albumin",
+    "s. albumin": "albumin",
+    # Calculated Ratios & Hematologic Indices
+    "sgot/sgpt ratio": "ast_alt_ratio",
+    "sgot / sgpt ratio": "ast_alt_ratio",
+    "sgot/sgpt": "ast_alt_ratio",
+    "ast/alt ratio": "ast_alt_ratio",
+    "ast / alt ratio": "ast_alt_ratio",
+    "ast/alt": "ast_alt_ratio",
+    "de ritis ratio": "ast_alt_ratio",
+    "ldl/hdl ratio": "ldl_hdl_ratio",
+    "ldl / hdl ratio": "ldl_hdl_ratio",
+    "ldl/hdl": "ldl_hdl_ratio",
+    "ldl-c/hdl-c ratio": "ldl_hdl_ratio",
+    "ldl:hdl ratio": "ldl_hdl_ratio",
+    "total chol/hdl ratio": "tc_hdl_ratio",
+    "total chol / hdl ratio": "tc_hdl_ratio",
+    "total cholesterol/hdl ratio": "tc_hdl_ratio",
+    "total cholesterol / hdl ratio": "tc_hdl_ratio",
+    "total cholesterol/hdl": "tc_hdl_ratio",
+    "total cholesterol / hdl": "tc_hdl_ratio",
+    "tc/hdl ratio": "tc_hdl_ratio",
+    "tc / hdl ratio": "tc_hdl_ratio",
+    "tc / hdl cholesterol ratio": "tc_hdl_ratio",
+    "tc/hdl cholesterol ratio": "tc_hdl_ratio",
+    "tc/hdl": "tc_hdl_ratio",
+    "chol/hdl ratio": "tc_hdl_ratio",
+    "cholesterol/hdl ratio": "tc_hdl_ratio",
+    "cholesterol/hdl": "tc_hdl_ratio",
+    "triglyceride/hdl ratio": "tg_hdl_ratio",
+    "triglycerides/hdl ratio": "tg_hdl_ratio",
+    "tg/hdl ratio": "tg_hdl_ratio",
+    "albumin/globulin ratio": "ag_ratio",
+    "albumin / globulin ratio": "ag_ratio",
+    "a/g ratio": "ag_ratio",
+    "a / g ratio": "ag_ratio",
+    "ag ratio": "ag_ratio",
+    "bun/creatinine ratio": "bun_creatinine_ratio",
+    "bun / creatinine ratio": "bun_creatinine_ratio",
+    "bun/creatinine": "bun_creatinine_ratio",
+    "urea/creatinine ratio": "bun_creatinine_ratio",
+    "mentzer index": "mentzer_index",
+    "rdwi": "rdwi",
+    "green and king index": "green_king_index",
+    "green & king index": "green_king_index",
+    "g&k index": "green_king_index",
     # Potassium
     "potassium": "potassium",
     "k+": "potassium",
@@ -269,6 +444,13 @@ _ENZYME_FACTORS: dict[str, float] = {
     "iu/l": 1.0,
 }
 
+_RATIO_OR_INDEX_FACTORS: dict[str, float] = {
+    "": 1.0,
+    "ratio": 1.0,
+    "index": 1.0,
+    "1": 1.0,
+}
+
 # Exact conversion multipliers into each analyte's canonical unit.
 UNIT_FACTORS: dict[str, dict[str, float]] = {
     "vitamin_d": {
@@ -296,6 +478,18 @@ UNIT_FACTORS: dict[str, dict[str, float]] = {
         "gm%": 1.0,
         "g/l": 0.1,
         "gm/l": 0.1,
+    },
+    "albumin": {
+        "g/dl": 1.0,
+        "gm/dl": 1.0,
+        "gms/dl": 1.0,
+        "g%": 1.0,
+        "g/l": 0.1,
+        "gm/l": 0.1,
+    },
+    "bun": {
+        "mg/dl": 1.0,
+        "mmol/l": 2.801,
     },
     "potassium": {
         "mmol/l": 1.0,
@@ -366,6 +560,15 @@ UNIT_FACTORS: dict[str, dict[str, float]] = {
         "pmol/l": 0.0777,
         "ng/l": 0.1,
     },
+    "ast_alt_ratio": _RATIO_OR_INDEX_FACTORS,
+    "ldl_hdl_ratio": _RATIO_OR_INDEX_FACTORS,
+    "tc_hdl_ratio": _RATIO_OR_INDEX_FACTORS,
+    "tg_hdl_ratio": _RATIO_OR_INDEX_FACTORS,
+    "ag_ratio": _RATIO_OR_INDEX_FACTORS,
+    "bun_creatinine_ratio": _RATIO_OR_INDEX_FACTORS,
+    "mentzer_index": _RATIO_OR_INDEX_FACTORS,
+    "rdwi": _RATIO_OR_INDEX_FACTORS,
+    "green_king_index": _RATIO_OR_INDEX_FACTORS,
 }
 
 UNMAPPED_VALID_UNITS = frozenset({
@@ -401,6 +604,8 @@ UNMAPPED_VALID_UNITS = frozenset({
     "sec",
     "seconds",
     "ml/min/1.73m2",
+    "ratio",
+    "index",
 })
 
 
@@ -416,6 +621,14 @@ class EvaluatedReading:
     ref_min: float | None
     ref_max: float | None
     status: str
+    panel: str = "Other / Ratios"
+    loinc_code: str | None = None
+
+
+_RATIO_OR_INDEX_NAME_RE = re.compile(
+    r"\b(?:ratio|index)\b|\brdwi\b|mentzer|green\s*(?:and|&)\s*king",
+    re.IGNORECASE,
+)
 
 
 def _lookup_alias(candidate: str) -> str | None:
@@ -428,7 +641,7 @@ def _lookup_alias(candidate: str) -> str | None:
 
 
 def normalize_analyte_name(raw_name: str) -> tuple[str, str]:
-    """Map an arbitrary lab analyte label to (canonical_name, display_name)."""
+    """Map an arbitrary lab analyte label to (canonical_name, display_name), isolating ratios."""
     cleaned_raw = re.sub(r"\s+", " ", (raw_name or "").strip())
     if not cleaned_raw:
         return "unknown_biomarker", "Unknown Biomarker"
@@ -441,6 +654,10 @@ def normalize_analyte_name(raw_name: str) -> tuple[str, str]:
     direct = _lookup_alias(lowered)
     if direct:
         return direct, DISPLAY_NAMES[direct]
+
+    # Isolate calculated ratios/indices BEFORE prefix stripping or slash splitting
+    # so "SGOT/SGPT Ratio" or "LDL/HDL Ratio" never collapses onto ast or ldl.
+    is_ratio_or_index = bool(_RATIO_OR_INDEX_NAME_RE.search(lowered))
 
     # Strip common specimen prefixes/suffixes without losing multi-word names.
     stripped = re.sub(
@@ -456,22 +673,26 @@ def normalize_analyte_name(raw_name: str) -> tuple[str, str]:
         if match:
             return match, DISPLAY_NAMES[match]
 
-    # Try matching base before parentheses or token inside parentheses, e.g. "Serum Potassium (K+)".
-    paren_match = re.search(r"\(([^)]+)\)", stripped)
-    if paren_match:
-        inside = paren_match.group(1).strip()
-        outside = re.sub(r"\s*\([^)]*\)\s*", " ", stripped).strip()
-        for candidate in (outside, inside):
-            match = _lookup_alias(candidate)
-            if match:
-                return match, DISPLAY_NAMES[match]
+    if not is_ratio_or_index:
+        # Try matching base before parentheses or token inside parentheses, e.g. "Serum Potassium (K+)".
+        paren_match = re.search(r"\(([^)]+)\)", stripped)
+        if paren_match:
+            inside = paren_match.group(1).strip()
+            outside = re.sub(r"\s*\([^)]*\)\s*", " ", stripped).strip()
+            for candidate in (outside, inside):
+                match = _lookup_alias(candidate)
+                if match:
+                    return match, DISPLAY_NAMES[match]
 
-    # Handle slash-separated dual labels such as "SGPT / ALT".
-    if "/" in stripped:
-        for part in stripped.split("/"):
-            match = _lookup_alias(part.strip())
-            if match:
-                return match, DISPLAY_NAMES[match]
+        # Only map slash-separated parts when ALL recognized parts agree on the SAME single analyte
+        # (e.g. "SGPT / ALT" -> alt). Cross-analyte ratios like "LDL/HDL" stay distinct.
+        if "/" in stripped:
+            parts = [p.strip() for p in stripped.split("/") if p.strip()]
+            part_matches = [_lookup_alias(part) for part in parts]
+            distinct = {m for m in part_matches if m is not None}
+            if len(distinct) == 1 and all(m is not None for m in part_matches):
+                canonical = next(iter(distinct))
+                return canonical, DISPLAY_NAMES[canonical]
 
     fallback_key = re.sub(r"[^a-z0-9]+", "_", lowered).strip("_") or "unknown_biomarker"
     return fallback_key, cleaned_raw
@@ -651,6 +872,22 @@ def compute_status(
     return "NORMAL"
 
 
+def get_biomarker_panel(canonical_name: str) -> str:
+    """Return the clinical organ panel for a canonical biomarker key."""
+    return PANEL_BY_CANONICAL.get(canonical_name, "Other / Ratios")
+
+
+def get_loinc_code(canonical_name: str) -> str | None:
+    """Return the official LOINC code for a canonical biomarker if mapped."""
+    return LOINC_CODES.get(canonical_name)
+
+
+def get_ucum_unit(unit: str | None) -> str:
+    """Return UCUM unit code for FHIR valueQuantity serialization."""
+    cleaned = (unit or "").strip()
+    return UCUM_UNITS.get(cleaned, cleaned or "1")
+
+
 def evaluate_reading(
     raw_name: str,
     value: float,
@@ -683,6 +920,8 @@ def evaluate_reading(
         ref_min=conv_min,
         ref_max=conv_max,
         status=status,
+        panel=get_biomarker_panel(canonical_name),
+        loinc_code=get_loinc_code(canonical_name),
     )
 
 

@@ -26,7 +26,9 @@ logger = logging.getLogger("meditrack.extractor")
 
 ALLOWED_EXTENSIONS = frozenset({".pdf", ".jpg", ".jpeg", ".png"})
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
-MAX_SCAN_PAGES = 10
+MAX_SCAN_PAGES = 5
+MAX_VISION_IMAGE_WIDTH = 1500
+VISION_JPEG_QUALITY = 82
 SELECTABLE_TEXT_THRESHOLD = 50
 PROVIDER_TIMEOUT_SECONDS = 30.0
 MAX_RETRIES_PER_PROVIDER = 1
@@ -218,9 +220,10 @@ class ReadingExplanationItem(BaseModel):
 
 
 class BatchExplanationSchema(BaseModel):
-    """Structured explanation output returned by gemini-3.5-flash-lite."""
+    """Structured explanation and cross-marker clinical summary output."""
 
     items: list[ReadingExplanationItem] = Field(default_factory=list)
+    clinical_summary: list[str] = Field(default_factory=list)
 
 
 @dataclass
@@ -244,6 +247,11 @@ class ProcessedReportResult:
     critical_alerts: list[str]
     readings: list[ProcessedReading]
     provider_used: str = "mock"
+    clinical_summary: list[str] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.clinical_summary is None:
+            self.clinical_summary = []
 
 
 def is_mock_ai_enabled() -> bool:
@@ -436,8 +444,26 @@ def crop_image_header(image_bytes: bytes, filetype: str) -> bytes:
     return cropped.tobytes("png")
 
 
+def compress_image_for_vision(
+    image_bytes: bytes,
+    *,
+    max_width: int = MAX_VISION_IMAGE_WIDTH,
+    quality: int = VISION_JPEG_QUALITY,
+) -> bytes:
+    """Resize image down to max_width and compress as RGB JPEG to avoid HTTP 413 payload limits."""
+    pix = fitz.Pixmap(image_bytes)
+    if pix.alpha:
+        pix = fitz.Pixmap(pix, 0)
+    if pix.colorspace is None or pix.colorspace.n > 3:
+        pix = fitz.Pixmap(fitz.csRGB, pix)
+    if pix.width > max_width and pix.width > 0:
+        new_height = max(1, int(round(pix.height * (max_width / pix.width))))
+        pix = fitz.Pixmap(pix, max_width, new_height)
+    return pix.tobytes("jpeg", jpg_quality=quality)
+
+
 def render_pdf_pages_cropped(pdf_bytes: bytes, dpi: int = 150) -> list[bytes]:
-    """Render up to MAX_SCAN_PAGES PDF pages to PNG bytes with the top 15% header band removed."""
+    """Render up to MAX_SCAN_PAGES PDF pages (capped at MAX_VISION_IMAGE_WIDTH) with top 15% removed."""
     try:
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     except Exception as exc:
@@ -455,6 +481,9 @@ def render_pdf_pages_cropped(pdf_bytes: bytes, dpi: int = 150) -> list[bytes]:
             rect = page.rect
             clip = fitz.Rect(0, rect.height * HEADER_CROP_FRACTION, rect.width, rect.height)
             pix = page.get_pixmap(clip=clip, dpi=dpi)
+            if pix.width > MAX_VISION_IMAGE_WIDTH and pix.width > 0:
+                new_height = max(1, int(round(pix.height * (MAX_VISION_IMAGE_WIDTH / pix.width))))
+                pix = fitz.Pixmap(pix, MAX_VISION_IMAGE_WIDTH, new_height)
             cropped_pages.append(pix.tobytes("png"))
     finally:
         doc.close()
@@ -645,9 +674,11 @@ def _call_openai_providers_sequentially(
 def _parse_range_bounds(range_str: str) -> tuple[float | None, float | None]:
     """
     Parse common reference range notations including '13.0 - 17.0', '4,000 - 11,000',
-    '< 200', '<= 40', '> 40', 'Desirable: < 200', and qualitative 'Nil'/'N/A'.
+    '< 200', '< 170 mg/dL', '> 45 mg/dL', '<= 90', 'Desirable: < 200', and 'Nil'/'N/A'.
     """
     cleaned = range_str.strip()
+    if cleaned.startswith("(") and cleaned.endswith(")") and cleaned.count("(") == 1 and cleaned.count(")") == 1:
+        cleaned = cleaned[1:-1].strip()
     if not cleaned:
         return None, None
 
@@ -830,15 +861,24 @@ _EXTRACTION_SYSTEM_PROMPT = (
     '{"lab_name": string|null, "report_date": string|null, "readings": ['
     '{"raw_name": string, "value": number|null, "unit": string, "ref_min": number|null, "ref_max": number|null}'
     "]}\n"
-    "Rules: Return ONLY raw values, units, and reported reference bounds (ref_min, ref_max). "
-    "Do NOT compute, infer, or output clinical status."
+    "Rules:\n"
+    "- Return ONLY raw values, units, and reported reference bounds (ref_min, ref_max).\n"
+    "- For single-sided upper limits like '< 170 mg/dL' or '<= 90', set ref_min=null and ref_max=170 (or 90).\n"
+    "- For single-sided lower limits like '> 45 mg/dL', set ref_min=45 and ref_max=null.\n"
+    "- Preserve calculated ratios/indices distinctly (e.g. 'SGOT/SGPT Ratio', 'LDL/HDL Ratio', "
+    "'Total CHOL/HDL Ratio', 'BUN/Creatinine Ratio', 'Albumin/Globulin Ratio', 'Mentzer Index', 'RDWI').\n"
+    "- Do NOT compute, infer, or output clinical status."
 )
 
 _EXPLANATION_SYSTEM_PROMPT = (
     "You write calm, plain-language educational summaries (2-3 sentences max) and exactly 2 concise "
     "questions for a patient to ask their doctor for each flagged biomarker provided. Do NOT diagnose, "
-    "prescribe, or alter the provided status. Return ONLY strict valid JSON matching:\n"
-    '{"items": [{"index": integer, "explanation": string, "doctor_questions": [string, string]}]}'
+    "prescribe, or alter biomarker status. When 2 or more "
+    "flagged biomarkers are supplied, also include a 3-bullet cross-marker pattern summary ('clinical_summary') "
+    "highlighting how flagged markers group by organ panel or metabolic context without diagnosing disease "
+    "or altering status. Return ONLY strict valid JSON matching:\n"
+    '{"items": [{"index": integer, "explanation": string, "doctor_questions": [string, string]}], '
+    '"clinical_summary": [string, string, string]}'
 )
 
 
@@ -863,19 +903,20 @@ def _extract_with_llm_text(redacted_text: str) -> tuple[ExtractedReportSchema, s
 
 
 def _extract_with_llm_images(cropped_images: list[bytes]) -> tuple[ExtractedReportSchema, str]:
-    """Run sequential 3-provider multimodal extraction on header-cropped image bytes."""
+    """Run sequential 3-provider multimodal extraction on width-capped compressed JPEG pages."""
     user_parts: list[dict[str, Any]] = [
         {
             "type": "text",
             "text": "Extract laboratory metadata and biomarker readings from these header-cropped lab report images.",
         }
     ]
-    for img_bytes in cropped_images:
-        b64 = base64.b64encode(img_bytes).decode("ascii")
+    for img_bytes in cropped_images[:MAX_SCAN_PAGES]:
+        compressed = compress_image_for_vision(img_bytes)
+        b64 = base64.b64encode(compressed).decode("ascii")
         user_parts.append(
             {
                 "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{b64}"},
+                "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
             }
         )
 
@@ -913,22 +954,45 @@ def _mock_generate_explanations(flagged: list[tuple[int, EvaluatedReading]]) -> 
     return results
 
 
+def _mock_generate_clinical_summary(flagged: list[tuple[int, EvaluatedReading]]) -> list[str]:
+    """Generate a deterministic 3-bullet educational cross-marker synthesis when >= 2 readings are flagged."""
+    if len(flagged) < 2:
+        return []
+
+    by_panel: dict[str, list[EvaluatedReading]] = {}
+    for _idx, reading in flagged:
+        by_panel.setdefault(reading.panel, []).append(reading)
+
+    panel_summaries = []
+    for panel_name, items in by_panel.items():
+        labels = ", ".join(f"{r.display_name} ({r.status})" for r in items)
+        panel_summaries.append(f"{panel_name}: {labels}")
+
+    bullets = [
+        f"Flagged panel pattern across {len(flagged)} markers: {'; '.join(panel_summaries[:3])}.",
+        "Multiple out-of-range or borderline biomarkers are best interpreted together alongside recent hydration, fasting status, medications, and supplements rather than in isolation.",
+        "Educational notice: share this cross-marker overview and the listed doctor questions with your physician to decide whether repeat testing or lifestyle review is helpful.",
+    ]
+    return bullets[:3]
+
+
 def _generate_explanations_with_llm(
     flagged: list[tuple[int, EvaluatedReading]],
     *,
     preferred_provider: str | None = None,
-) -> dict[int, tuple[str, list[str]]]:
-    """Generate plain-language educational explanations for flagged readings using sequential fallback."""
+) -> tuple[dict[int, tuple[str, list[str]]], list[str]]:
+    """Generate per-reading explanations and cross-marker summary for flagged readings."""
     if not flagged:
-        return {}
+        return {}, []
 
     if is_mock_ai_enabled():
-        return _mock_generate_explanations(flagged)
+        return _mock_generate_explanations(flagged), _mock_generate_clinical_summary(flagged)
 
     payload = [
         {
             "index": idx,
             "biomarker": r.display_name,
+            "panel": r.panel,
             "value": r.value,
             "unit": r.unit,
             "ref_min": r.ref_min,
@@ -943,6 +1007,7 @@ def _generate_explanations_with_llm(
     ]
 
     provider_order = [preferred_provider] if preferred_provider and preferred_provider != "mock" else None
+    raw_summary: list[str] = []
     try:
         batch, _used = _call_openai_providers_sequentially(
             messages,
@@ -952,9 +1017,10 @@ def _generate_explanations_with_llm(
             provider_order=provider_order,
         )
         items = list(batch.items)
+        raw_summary = [str(s).strip() for s in (batch.clinical_summary or []) if str(s).strip()][:3]
     except Exception as exc:
         logger.warning("Explanation generation fallback triggered: %s", type(exc).__name__)
-        return _mock_generate_explanations(flagged)
+        return _mock_generate_explanations(flagged), _mock_generate_clinical_summary(flagged)
 
     mapped: dict[int, tuple[str, list[str]]] = {}
     for item in items:
@@ -971,7 +1037,13 @@ def _generate_explanations_with_llm(
     for idx, _ in flagged:
         if idx not in mapped:
             mapped[idx] = fallback[idx]
-    return mapped
+
+    clinical_summary = (
+        raw_summary
+        if len(flagged) >= 2 and len(raw_summary) >= 2
+        else _mock_generate_clinical_summary(flagged)
+    )
+    return mapped, clinical_summary
 
 
 def process_uploaded_report(
@@ -1053,7 +1125,10 @@ def process_uploaded_report(
             for idx, reading in enumerate(evaluated_list)
             if reading.status in FLAGGED_STATUSES
         ]
-        explanations = _generate_explanations_with_llm(flagged_pairs, preferred_provider=provider_used)
+        explanations, clinical_summary = _generate_explanations_with_llm(
+            flagged_pairs,
+            preferred_provider=provider_used,
+        )
 
         processed_readings: list[ProcessedReading] = []
         critical_alerts: list[str] = []
@@ -1084,6 +1159,7 @@ def process_uploaded_report(
             critical_alerts=critical_alerts,
             readings=processed_readings,
             provider_used=provider_used,
+            clinical_summary=clinical_summary,
         )
     finally:
         # Never allow uploaded sensitive medical documents to linger on disk.

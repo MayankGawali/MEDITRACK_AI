@@ -75,9 +75,10 @@ Base URL: `http://localhost:8000`
 | :--- | :--- | :--- |
 | `GET` | `/health` | Liveness check (`{"status": "ok"}`). |
 | `GET` | `/api/llm-health` | Returns boolean API key availability (`{"groq", "gemini", "openrouter", "mock_ai"}`) without ever returning key values. |
-| `POST` | `/api/reports/upload` | Multipart upload (`file`, `consent` boolean form field). Rejects `consent=false` with HTTP `400`, unsupported/spoofed file types with `400`, and `>10 MB` files with `413`. Returns `{ report_id, report_date, date_inferred, lab_name, provider_used, disclaimer, critical_alerts, readings }`. |
+| `POST` | `/api/reports/upload` | Multipart upload (`file`, `consent` boolean form field). Rejects `consent=false` with HTTP `400`, unsupported/spoofed file types with `400`, and `>10 MB` files with `413`. Returns `{ report_id, report_date, date_inferred, lab_name, provider_used, disclaimer, critical_alerts, clinical_summary, readings }` (each reading includes `panel` and `loinc_code`). |
 | `GET` | `/api/reports` | Lists stored reports ordered newest-first with `{ report_id, report_date, lab_name, flagged_count, critical_count }`. |
 | `GET` | `/api/reports/{report_id}` | Returns full report detail matching the upload response schema (HTTP `404` if missing). |
+| `GET` | `/api/reports/{report_id}/fhir` | Exports a de-identified HL7 FHIR R4 `Bundle` (`DiagnosticReport` + LOINC/UCUM-coded `Observation` entries, HTTP `404` if missing). |
 | `DELETE` | `/api/reports/{report_id}` | Deletes a stored report and cascade-removes its biomarker readings (`{"deleted": true, "report_id": <id>}`, HTTP `404` if missing). |
 | `GET` | `/api/trends/{canonical_name}` | Returns `{ canonical_name, display_name, unit, points }` sorted chronologically with per-reading `{ report_id, report_date, lab_name, value, ref_min, ref_max, status }`. |
 
@@ -101,10 +102,10 @@ Generates in `backend/tests/fixtures/`:
 
 ### Test & Build Gates
 
-- **Backend `pytest`:** **84 passed** across:
-  - `backend/tests/test_clinical_engine.py` (67 tests: 61 parametrized Indian/international aliases covering 25 canonical biomarkers, registry completeness check, unit conversions across CBC/LFT/KFT/lipid/thyroid panels, critical post-conversion priority, `UNKNOWN` handling, single-sided bounds, 5% borderline edges)
-  - `backend/tests/test_ai_extractor.py` (10 tests: line + inline + regex PII redaction preserving dates, Indian dates & fallbacks, native 15% header crop, sequential `groq -> gemini -> openrouter` fallback on `429`/`503`/`500`/timeout/empty JSON, all-3-failed `AllProvidersFailedError` contract, explanation fallback & log secret sanitization, spoofed magic-byte rejection, Indian formatting quirks `< 200`, `> 40`, `4,000 - 11,000`, `10.6 L`, `Nil`/`Borderline`, multi-page PDFs)
-  - `backend/tests/test_api.py` (6 tests: consent/validation/CORS, `MOCK_AI` digital PDF & `.jpg` contracts, multi-date longitudinal per-reading trend ranges & `UNKNOWN`-unit exclusion, immediate upload file cleanup, `DELETE /api/reports/{report_id}` cascade deletion, and `GET /api/llm-health` + HTTP `503` all-providers-failed response)
+- **Backend `pytest`:** **90 passed** across:
+  - `backend/tests/test_clinical_engine.py` (69 tests: 61 parametrized Indian/international aliases covering single analytes, calculated ratio/index isolation so `SGOT/SGPT Ratio` / `LDL/HDL Ratio` / `Total CHOL/HDL Ratio` / `BUN/Creatinine Ratio` / `Albumin/Globulin Ratio` / `Mentzer Index` / `RDWI` never collapse onto single analytes, organ panel & LOINC metadata lookup, unit conversions across CBC/LFT/KFT/lipid/thyroid panels, critical post-conversion priority, `UNKNOWN` handling, nullable single-sided bounds never triggering `BORDERLINE`, and 5% borderline boundaries)
+  - `backend/tests/test_ai_extractor.py` (13 tests: line + inline + regex PII redaction preserving dates, Indian dates & fallbacks, native 15% header crop, sequential `groq -> gemini -> openrouter` fallback on `429`/`503`/`500`/timeout/empty JSON, all-3-failed `AllProvidersFailedError` contract, explanation fallback & log secret sanitization, spoofed magic-byte rejection, Indian formatting quirks `< 200`, `> 40`, `<= 90`, `4,000 - 11,000`, `10.6 L`, `Nil`/`Borderline`, vision JPEG compression `max_width=1500` / quality `82` + `MAX_SCAN_PAGES=5` cap, cross-marker 3-bullet `clinical_summary`, and guaranteed raw temp upload cleanup)
+  - `backend/tests/test_api.py` (7 tests: consent/validation/CORS, `MOCK_AI` digital PDF & `.jpg` contracts, multi-date longitudinal per-reading trend ranges & `UNKNOWN`-unit exclusion, immediate upload file cleanup, `DELETE /api/reports/{report_id}` cascade deletion, `GET /api/llm-health` + HTTP `503` all-providers-failed response, and de-identified `GET /api/reports/{report_id}/fhir` HL7 FHIR R4 Bundle export + `clinical_summary` persistence)
   - `backend/tests/test_fixtures_pipeline.py` (1 end-to-end integration test across all 4 synthetic fixtures)
   ```bash
   cd backend && .venv/bin/pytest -v
@@ -113,22 +114,22 @@ Generates in `backend/tests/fixtures/`:
   ```bash
   cd frontend && npm run lint && npx tsc --noEmit && npm run build
   ```
-- **Headless Playwright End-to-End Verification (`frontend/e2e/verify_meditrack.mjs`):** Passed against live backend (`http://localhost:8000`, `MOCK_AI=true`, isolated temp SQLite DB) and production Next.js frontend (`http://localhost:3000`), verifying:
+- **Headless Playwright End-to-End Verification (`frontend/e2e/verify_meditrack.mjs`):** Passed against isolated backend (`http://localhost:8000`, `MOCK_AI=true`, temporary SQLite DB) and production Next.js frontend (`http://localhost:3000`), verifying:
   - Explicit privacy consent gate prior to upload
   - Upload & rendering of `report_1_nov2025.pdf`, `report_2_may2026.pdf` (`BORDERLINE` ALT `54 U/L`), `report_3_nov2026.pdf`, and `report_3_scanned.jpg` (`Inferred Date`)
-  - Educational disclaimer banners and doctor questions
-  - Trend Tracker charts for `hemoglobin` and `vitamin_d` displaying chronological dates `2025-11-15`, `2026-05-15`, and `2026-11-15`
+  - Educational disclaimer banners, `Cross-Marker Pattern Summary` card, doctor questions, `Grouped by Organ Panel` <-> `By Severity` toggle, `#biomarker-search-input` filter, `"Print / Save Doctor Brief"` print handler, and `"Export FHIR R4"` `meditrack_fhir_2025-11-15.json` download with zero PII
+  - Single-reading `First-Report Reference Position Gauge` baseline view alongside multi-date Recharts Trend Tracker charts (`2025-11-15`, `2026-05-15`, `2026-11-15`) for `hemoglobin` and `vitamin_d`
   - Navigation from Trend table `"View Report"` back to Breakdown and inline `"Delete Report"` -> `"Confirm Delete"` workflow
-  - Zero remaining files in temporary `UPLOAD_DIR`, zero uncaught page errors, zero console errors, and zero HTTP `4xx`/`5xx` responses
+  - Zero remaining files in temporary `UPLOAD_DIR` and `backend/uploads/`, zero uncaught page errors, zero console errors, and zero HTTP `4xx`/`5xx` responses
 
 ---
 
 ## 5. Audit & Hardening Summary
 
-- **Clinical & Parsing Resilience:** Expanded `clinical_engine.py` from 14 to 25 canonical analytes (`wbc`, `rbc`, `pcv`, `mcv`, `creatinine`, `uric_acid`, `bilirubin_total`, `alp`, `vldl`, `free_t3`, `free_t4`, plus dotted acronym/specimen/unit normalization such as `S.G.P.T.`, `/cu.mm`, `10⁶/µL`, `L/L`). Hardened `ai_extractor.py` to strip commas and `H`/`L`/`*` flags, gracefully skip qualitative values (`Nil`, `Borderline`), parse `< 200` / `> 40` / `Desirable: < 200` intervals, and handle multi-page PDFs.
-- **Live Gemini AI Resilience (`MOCK_AI=false`):** Unified Gemini structured extraction, added hybrid PDF vision fallback when selectable-text PDFs return zero readings, extended bounded backoff retry to transient `503` availability spikes alongside `429`, guarded malformed/empty structured responses, classified auth/rate-limit/unavailable errors clearly, and ensured partial/failed explanation calls fall back per item without failing report uploads.
-- **Security, Privacy & Cleanup:** Added file magic-byte signature validation, bounded streaming upload reads in `main.py`, inline PII scrubbing that preserves report dates on shared lines, SQLite `WAL`/`foreign_keys=ON`/`busy_timeout` pragmas, and `finally` cleanup deleting temporary uploaded raw files immediately after processing.
-- **Frontend UX & Report Management:** Added `DELETE /api/reports/{report_id}` with inline two-step delete confirmation in **Report Breakdown**, backend retry controls on connection error empty state, keyboard-accessible dropzone and live progress messaging in **Upload Report**, and **Trend Tracker** clarity upgrades (single-point reference band, dot status legend, enriched tooltip, and `"View Report"` navigation).
+- **Clinical & Parsing Resilience:** Expanded `clinical_engine.py` across 27 single analytes (`albumin`, `bun`, CBC/LFT/KFT/lipid/thyroid/vitamin markers) and 9 isolated ratios/indices (`ast_alt_ratio`, `ldl_hdl_ratio`, `tc_hdl_ratio`, `tg_hdl_ratio`, `ag_ratio`, `bun_creatinine_ratio`, `mentzer_index`, `rdwi`, `green_king_index`), ensuring composite ratios never collapse to single analytes, assigning organ-panel & LOINC/UCUM metadata, and keeping single-sided reference ranges cleanly nullable (`BORDERLINE` never fires when a bound is missing). Hardened `ai_extractor.py` to strip commas and `H`/`L`/`*` flags, gracefully skip qualitative values (`Nil`, `Borderline`), parse `< 170` / `> 45` / `<= 90` / `(13.0 - 17.0)` intervals, and cap scanned PDF vision uploads at 5 pages resized to `1500px` max width / JPEG quality `82`.
+- **Interoperability & Cross-Marker Synthesis:** Added de-identified HL7 FHIR R4 / ABDM export (`GET /api/reports/{report_id}/fhir`) outputting LOINC- and UCUM-coded `DiagnosticReport` + `Observation` bundles, plus SQLite-persisted 3-bullet non-diagnostic `clinical_summary` insights (`clinical_summary` TEXT column with idempotent startup migration) when 2 or more biomarkers are flagged.
+- **Security, Privacy & Cleanup:** Enforced file magic-byte signature validation, bounded streaming upload reads in `main.py`, inline PII scrubbing that preserves report dates on shared lines, SQLite `WAL`/`foreign_keys=ON`/`busy_timeout` pragmas, `finally` cleanup deleting temporary uploaded raw files immediately after processing, and updated consent copy naming Groq, Gemini, and OpenRouter.
+- **Frontend UX, Printing & Visualizations:** Added `Cross-Marker Pattern Summary`, `Grouped by Organ Panel` vs `By Severity` toggle, `#biomarker-search-input` filtering, `@media print` `"Print / Save Doctor Brief"` layout, `"Export FHIR R4"` bundle download (`meditrack_fhir_{report_date}.json`), `pb-16` viewport comfort padding, and `FirstReportRangeGauge` horizontal reference position bar for single-reading baselines alongside multi-point Recharts trend charts.
 
 ---
 
