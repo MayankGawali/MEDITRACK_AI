@@ -2,12 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Activity, ArrowRight } from "lucide-react";
-import {
-  deleteReport,
-  fetchReportDetail,
-  fetchReports,
-  isAbortError,
-} from "@/lib/api";
+import { deleteReport, fetchReportDetail, fetchReports } from "@/lib/api";
 import { useReducedMotion } from "@/lib/motion";
 import type { ReportDetail, ReportSummary } from "@/lib/types";
 import {
@@ -101,33 +96,31 @@ export function MediTrackDashboard() {
   }
 
   useEffect(() => {
-    const controller = new AbortController();
+    let cancelled = false;
 
     async function loadInitialReports() {
       try {
-        const list = await fetchReports(controller.signal);
-        if (controller.signal.aborted) return;
+        const list = await fetchReports();
+        if (cancelled) return;
         setReports(list);
         if (list.length > 0) {
           setIsBreakdownLoading(true);
           setBreakdownError(null);
-          const detail = await fetchReportDetail(
-            list[0].report_id,
-            controller.signal
-          );
-          if (!controller.signal.aborted) {
+          const detail = await fetchReportDetail(list[0].report_id);
+          if (!cancelled) {
             setActiveReport(detail);
           }
         }
       } catch (error) {
-        if (controller.signal.aborted || isAbortError(error)) return;
-        setBreakdownError(
-          error instanceof Error
-            ? error.message
-            : "Unable to connect to MediTrack backend at http://localhost:8000."
-        );
+        if (!cancelled) {
+          setBreakdownError(
+            error instanceof Error
+              ? error.message
+              : "Unable to connect to MediTrack backend at http://localhost:8000."
+          );
+        }
       } finally {
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           setIsBreakdownLoading(false);
         }
       }
@@ -135,7 +128,7 @@ export function MediTrackDashboard() {
 
     void loadInitialReports();
     return () => {
-      controller.abort();
+      cancelled = true;
     };
   }, []);
 

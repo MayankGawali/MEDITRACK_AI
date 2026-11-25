@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { fetchTrend, isAbortError } from "@/lib/api";
+import { fetchTrend } from "@/lib/api";
 import { staggerStyle, useCountUp, useReducedMotion } from "@/lib/motion";
 import {
   TREND_BIOMARKERS,
@@ -331,26 +331,27 @@ export function TrendTrackerTab({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
+    let cancelled = false;
 
     async function loadTrend() {
       setIsLoading(true);
       setErrorMessage(null);
       try {
-        const data = await fetchTrend(selectedBiomarker, controller.signal);
-        if (!controller.signal.aborted) {
+        const data = await fetchTrend(selectedBiomarker);
+        if (!cancelled) {
           setTrend(data);
         }
       } catch (error) {
-        if (controller.signal.aborted || isAbortError(error)) return;
-        setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "Unable to load biomarker trend."
-        );
-        setTrend(null);
+        if (!cancelled) {
+          setErrorMessage(
+            error instanceof Error
+              ? error.message
+              : "Unable to load biomarker trend."
+          );
+          setTrend(null);
+        }
       } finally {
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           setIsLoading(false);
         }
       }
@@ -358,7 +359,7 @@ export function TrendTrackerTab({
 
     void loadTrend();
     return () => {
-      controller.abort();
+      cancelled = true;
     };
   }, [selectedBiomarker, refreshVersion]);
 

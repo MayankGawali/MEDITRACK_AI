@@ -32,16 +32,16 @@ export function UploadReportTab({
   const [llmHealth, setLlmHealth] = useState<LlmHealthStatus | null>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetchLlmHealth(controller.signal)
+    let cancelled = false;
+    fetchLlmHealth()
       .then((status) => {
-        if (!controller.signal.aborted) setLlmHealth(status);
+        if (!cancelled) setLlmHealth(status);
       })
       .catch(() => {
-        // Ignore transient offline status or StrictMode unmount abort on initial mount.
+        // Ignore transient offline status on initial mount.
       });
     return () => {
-      controller.abort();
+      cancelled = true;
     };
   }, []);
 
