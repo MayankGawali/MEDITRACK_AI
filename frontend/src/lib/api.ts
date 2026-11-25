@@ -25,25 +25,48 @@ async function parseErrorMessage(response: Response): Promise<string> {
   return `Request failed with status ${response.status}${response.statusText ? ` (${response.statusText})` : ""}`;
 }
 
+export function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
 async function requestJson<T>(
   url: string,
   init?: RequestInit,
   timeoutMs?: number
 ): Promise<T> {
   const controller = new AbortController();
+  let timedOut = false;
+  const externalSignal = init?.signal;
+
+  const forwardAbort = () => {
+    controller.abort();
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw new DOMException("The operation was aborted.", "AbortError");
+    }
+    externalSignal.addEventListener("abort", forwardAbort, { once: true });
+  }
+
   const timer =
     typeof timeoutMs === "number"
-      ? setTimeout(() => controller.abort(), timeoutMs)
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
       : undefined;
 
   let response: Response;
   try {
     response = await fetch(url, {
       ...init,
-      signal: init?.signal ?? controller.signal,
+      signal: controller.signal,
     });
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
+    if (isAbortError(err)) {
+      if (externalSignal?.aborted && !timedOut) {
+        throw err;
+      }
       throw new Error("All 3 LLMs busy or timed out, please try again in 1 min.");
     }
     throw new Error(
@@ -51,6 +74,9 @@ async function requestJson<T>(
     );
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", forwardAbort);
+    }
   }
 
   if (!response.ok) {
@@ -77,23 +103,31 @@ export async function uploadReport(
   );
 }
 
-export async function fetchLlmHealth(): Promise<LlmHealthStatus> {
+export async function fetchLlmHealth(
+  signal?: AbortSignal
+): Promise<LlmHealthStatus> {
   return requestJson<LlmHealthStatus>(`${API_BASE_URL}/api/llm-health`, {
     cache: "no-store",
+    signal,
   });
 }
 
-export async function fetchReports(): Promise<ReportSummary[]> {
+export async function fetchReports(
+  signal?: AbortSignal
+): Promise<ReportSummary[]> {
   return requestJson<ReportSummary[]>(`${API_BASE_URL}/api/reports`, {
     cache: "no-store",
+    signal,
   });
 }
 
 export async function fetchReportDetail(
-  reportId: number
+  reportId: number,
+  signal?: AbortSignal
 ): Promise<ReportDetail> {
   return requestJson<ReportDetail>(`${API_BASE_URL}/api/reports/${reportId}`, {
     cache: "no-store",
+    signal,
   });
 }
 
@@ -109,11 +143,12 @@ export async function deleteReport(
 }
 
 export async function fetchTrend(
-  canonicalName: string
+  canonicalName: string,
+  signal?: AbortSignal
 ): Promise<TrendResponse> {
   return requestJson<TrendResponse>(
     `${API_BASE_URL}/api/trends/${encodeURIComponent(canonicalName)}`,
-    { cache: "no-store" }
+    { cache: "no-store", signal }
   );
 }
 

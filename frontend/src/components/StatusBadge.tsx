@@ -29,7 +29,7 @@ const STATUS_STYLES: Record<BiomarkerStatus, StatusConfig> = {
     dot: null,
   },
   UNKNOWN: {
-    badge: "bg-[#F1F5F9] text-[#475569] border-[#CBD5E1] font-medium",
+    badge: "bg-[#FAFAFA] text-[#475569] border-[#E5E5E5] font-medium",
     dot: null,
   },
 };

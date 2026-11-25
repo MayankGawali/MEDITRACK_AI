@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { fetchTrend } from "@/lib/api";
+import { fetchTrend, isAbortError } from "@/lib/api";
 import { staggerStyle, useCountUp, useReducedMotion } from "@/lib/motion";
 import {
   TREND_BIOMARKERS,
@@ -331,27 +331,26 @@ export function TrendTrackerTab({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
     async function loadTrend() {
       setIsLoading(true);
       setErrorMessage(null);
       try {
-        const data = await fetchTrend(selectedBiomarker);
-        if (!cancelled) {
+        const data = await fetchTrend(selectedBiomarker, controller.signal);
+        if (!controller.signal.aborted) {
           setTrend(data);
         }
       } catch (error) {
-        if (!cancelled) {
-          setErrorMessage(
-            error instanceof Error
-              ? error.message
-              : "Unable to load biomarker trend."
-          );
-          setTrend(null);
-        }
+        if (controller.signal.aborted || isAbortError(error)) return;
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : "Unable to load biomarker trend."
+        );
+        setTrend(null);
       } finally {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setIsLoading(false);
         }
       }
@@ -359,7 +358,7 @@ export function TrendTrackerTab({
 
     void loadTrend();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [selectedBiomarker, refreshVersion]);
 
@@ -536,7 +535,7 @@ export function TrendTrackerTab({
               </div>
 
               <div className="h-80 w-full min-w-0">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={280}>
                   <ComposedChart
                     data={chartData}
                     margin={{ top: 12, right: 28, bottom: 8, left: 8 }}

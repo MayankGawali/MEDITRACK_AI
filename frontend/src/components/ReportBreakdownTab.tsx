@@ -49,7 +49,7 @@ const STATUS_SORT_ORDER: Record<string, number> = {
 };
 
 type ViewMode = "severity" | "panel";
-type StatusFilter = "all" | "attention" | "normal";
+type StatusFilter = "all" | "attention" | "normal" | "unknown";
 
 interface IndexedReading {
   reading: Reading;
@@ -313,19 +313,26 @@ export function ReportBreakdownTab({
       };
     }, [activeReport]);
 
+  const unknownCount = Math.max(
+    0,
+    sortedReadings.length - normalCount - flaggedCount
+  );
+  const effectiveStatusFilter: StatusFilter =
+    statusFilter === "unknown" && unknownCount === 0 ? "all" : statusFilter;
+
   const filteredReadings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return sortedReadings.filter(({ reading }) => {
       if (
-        statusFilter === "attention" &&
+        effectiveStatusFilter === "attention" &&
         !FLAGGED_STATUS_SET.has(reading.status)
       ) {
         return false;
       }
-      if (
-        statusFilter === "normal" &&
-        FLAGGED_STATUS_SET.has(reading.status)
-      ) {
+      if (effectiveStatusFilter === "normal" && reading.status !== "NORMAL") {
+        return false;
+      }
+      if (effectiveStatusFilter === "unknown" && reading.status !== "UNKNOWN") {
         return false;
       }
       if (!q) return true;
@@ -339,7 +346,7 @@ export function ReportBreakdownTab({
         (reading.loinc_code?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [sortedReadings, statusFilter, searchQuery]);
+  }, [sortedReadings, effectiveStatusFilter, searchQuery]);
 
   const panelGroups = useMemo(() => {
     const byPanel = new Map<string, IndexedReading[]>();
@@ -793,19 +800,19 @@ export function ReportBreakdownTab({
                   [
                     ["all", `All (${sortedReadings.length})`],
                     ["attention", `Attention Needed (${flaggedCount})`],
-                    [
-                      "normal",
-                      `Normal (${sortedReadings.length - flaggedCount})`,
-                    ],
+                    ["normal", `Normal (${normalCount})`],
+                    ...(unknownCount > 0
+                      ? ([["unknown", `Unknown (${unknownCount})`]] as const)
+                      : []),
                   ] as const
                 ).map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
                     onClick={() => setStatusFilter(key)}
-                    aria-pressed={statusFilter === key}
+                    aria-pressed={effectiveStatusFilter === key}
                     className={`h-9 rounded-xl px-3 text-xs font-medium transition-all duration-150 ease-out active:scale-[0.98] ${
-                      statusFilter === key
+                      effectiveStatusFilter === key
                         ? "bg-[#0F766E] text-white"
                         : "border border-[#E5E5E5] bg-white text-[#475569] hover:text-[#0F172A]"
                     }`}

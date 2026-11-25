@@ -335,3 +335,30 @@ def test_single_sided_bounds_never_borderline_and_panel_loinc_metadata():
     assert get_biomarker_panel("unmapped_custom_marker") == "Other / Ratios"
     assert get_loinc_code("unmapped_custom_marker") is None
 
+
+def test_real_indian_hormone_units_and_composite_ratio_aliases() -> None:
+    fsh = evaluate_reading("Follicle Stimulating Hormone (FSH)", 2.46, "mIU/mL", ref_min=1.27, ref_max=19.26)
+    assert fsh.status == "NORMAL"  # 5% lower borderline ends at 2.1695; 2.46 is inside NORMAL range
+
+    lh = evaluate_reading("Luteinizing Hormone (LH)", 3.11, "mlU/ml", ref_min=1.24, ref_max=8.62)
+    assert lh.status == "NORMAL"
+
+    cortisol = evaluate_reading("CORTISOL", 13.88, "ug/dl", ref_min=6.6, ref_max=22.6)
+    assert cortisol.status == "NORMAL"
+
+    tc_hdl = evaluate_reading("Total CHOL / HDL Cholesterol Ratio", 4.6, "Ratio", ref_min=3.3, ref_max=4.4)
+    assert tc_hdl.canonical_name == "tc_hdl_ratio"
+    assert tc_hdl.unit == "ratio"
+    assert tc_hdl.status == "HIGH"
+
+    ldl_hdl = evaluate_reading("LDL / HDL Cholesterol Ratio", 2.66, "Ratio", ref_min=0.5, ref_max=3.0)
+    assert ldl_hdl.canonical_name == "ldl_hdl_ratio"
+    assert ldl_hdl.unit == "ratio"
+    assert ldl_hdl.status == "NORMAL"
+
+    hdl_ldl = evaluate_reading("HDL / LDL Cholesterol Ratio", 0.38, "Ratio", ref_min=0.4, ref_max=None)
+    assert hdl_ldl.canonical_name == "hdl_ldl_ratio"
+    assert hdl_ldl.unit == "ratio"
+    assert hdl_ldl.status == "LOW"
+
+

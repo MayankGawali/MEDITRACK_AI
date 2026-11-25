@@ -851,9 +851,24 @@ export function BloodStream3D({
       updateStreamPositions(0, false);
     }
 
+    function onWebglContextLost(event: Event) {
+      event.preventDefault();
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    }
+
+    function onWebglContextRestored() {
+      syncSize();
+      startOrStatic();
+    }
+
     syncSize();
     startOrStatic();
 
+    canvas.addEventListener("webglcontextlost", onWebglContextLost);
+    canvas.addEventListener("webglcontextrestored", onWebglContextRestored);
     window.addEventListener("resize", onResize, { passive: true });
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("blur", onPointerInactive, { passive: true });
@@ -865,6 +880,8 @@ export function BloodStream3D({
       if (rafId) window.cancelAnimationFrame(rafId);
       renderOnceRef.current = null;
       syncRunStateRef.current = null;
+      canvas.removeEventListener("webglcontextlost", onWebglContextLost);
+      canvas.removeEventListener("webglcontextrestored", onWebglContextRestored);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("blur", onPointerInactive);
