@@ -208,14 +208,14 @@ export function MediTrackDashboard() {
   const isEffectivelyPaused = streamPaused || reducedMotion;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#090507] text-[#F8F2F3] print:bg-white print:text-[#0F172A]">
-      <header className="no-print relative z-30 border-b border-[#2C1B22] bg-[#0B0608]/92 backdrop-blur-md">
+    <div className="flex min-h-screen flex-col bg-[#080305] text-[#FAF4F5] print:bg-white print:text-[#0F172A]">
+      <header className="no-print relative z-30 border-b border-[#2E1A22] bg-[#0A0507]/92 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="order-1 flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#C8102E] text-xs font-bold tracking-tight text-white">
               MT
             </div>
-            <span className="font-display text-base font-bold tracking-tight text-[#F8F2F3]">
+            <span className="font-display text-base font-bold tracking-tight text-[#FAF4F5]">
               MediTrack
             </span>
           </div>
@@ -223,7 +223,7 @@ export function MediTrackDashboard() {
           <nav
             role="tablist"
             aria-label="MediTrack views"
-            className="order-3 flex w-full items-center justify-between gap-1 rounded-xl border border-[#2C1B22] bg-[#140B0E] p-1 lg:order-2 lg:ml-auto lg:inline-flex lg:w-auto"
+            className="order-3 flex w-full items-center justify-between gap-1 rounded-xl border border-[#2E1A22] bg-[#13090D] p-1 lg:order-2 lg:ml-auto lg:inline-flex lg:w-auto"
           >
             <button
               type="button"
@@ -232,8 +232,8 @@ export function MediTrackDashboard() {
               onClick={() => setActiveTab("upload")}
               className={`flex-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-medium transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] lg:flex-none lg:px-3.5 lg:text-sm ${
                 activeTab === "upload"
-                  ? "border border-[#442833] bg-[#221218] text-[#F8F2F3] shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
-                  : "border border-transparent text-[#C7B6BC] hover:text-[#F8F2F3]"
+                  ? "border border-[#4B2B37] bg-[#241118] text-[#FAF4F5] shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+                  : "border border-transparent text-[#CBB9C0] hover:text-[#FAF4F5]"
               }`}
             >
               Upload Report
@@ -245,8 +245,8 @@ export function MediTrackDashboard() {
               onClick={() => setActiveTab("breakdown")}
               className={`inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-medium transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] lg:flex-none lg:gap-2 lg:px-3.5 lg:text-sm ${
                 activeTab === "breakdown"
-                  ? "border border-[#442833] bg-[#221218] text-[#F8F2F3] shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
-                  : "border border-transparent text-[#C7B6BC] hover:text-[#F8F2F3]"
+                  ? "border border-[#4B2B37] bg-[#241118] text-[#FAF4F5] shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+                  : "border border-transparent text-[#CBB9C0] hover:text-[#FAF4F5]"
               }`}
             >
               <span>Report Breakdown</span>
@@ -263,8 +263,8 @@ export function MediTrackDashboard() {
               onClick={() => setActiveTab("trends")}
               className={`flex-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-medium transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] lg:flex-none lg:px-3.5 lg:text-sm ${
                 activeTab === "trends"
-                  ? "border border-[#442833] bg-[#221218] text-[#F8F2F3] shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
-                  : "border border-transparent text-[#C7B6BC] hover:text-[#F8F2F3]"
+                  ? "border border-[#4B2B37] bg-[#241118] text-[#FAF4F5] shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+                  : "border border-transparent text-[#CBB9C0] hover:text-[#FAF4F5]"
               }`}
             >
               Trend Tracker
@@ -285,12 +285,12 @@ export function MediTrackDashboard() {
               aria-pressed={!isEffectivelyPaused}
               aria-describedby="stream-hud-tooltip"
               disabled={reducedMotion}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#2C1B22] bg-[#140B0E] px-3 py-1.5 text-xs font-medium text-[#F8F2F3] transition hover:border-[#442833] hover:bg-[#1E1015] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:opacity-65"
+              className="inline-flex items-center gap-2 rounded-xl border border-[#2E1A22] bg-[#13090D] px-3 py-1.5 text-xs font-medium text-[#FAF4F5] transition hover:border-[#4B2B37] hover:bg-[#1F0F15] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:opacity-65"
             >
               <span
                 aria-hidden="true"
                 className={`h-2 w-2 rounded-full ${
-                  isEffectivelyPaused ? "bg-[#B5A0A8]" : "bg-[#E11D48]"
+                  isEffectivelyPaused ? "bg-[#B8A2AA]" : "bg-[#E11D48]"
                 }`}
               />
               <span className="tabular-nums">
@@ -302,18 +302,18 @@ export function MediTrackDashboard() {
               <div
                 id="stream-hud-tooltip"
                 role="tooltip"
-                className="absolute right-0 z-40 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-[#3B232D] bg-[#160C10] p-3.5 text-xs text-[#CABAC0] shadow-[0_16px_40px_rgba(0,0,0,0.65)]"
+                className="absolute right-0 z-40 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-[#422530] bg-[#150A0E] p-3.5 text-xs text-[#D6C5CB] shadow-[0_16px_40px_rgba(0,0,0,0.7)]"
               >
-                <p className="font-semibold text-[#F8F2F3]">
+                <p className="font-semibold text-[#FAF4F5]">
                   3D Hemodynamic Studio Stream
                 </p>
                 <p className="mt-1 text-[11px] leading-4 text-[#FDA4AF]">
                   Active mode:{" "}
-                  <strong className="text-[#F8F2F3]">
+                  <strong className="text-[#FAF4F5]">
                     {activeBioConfig.label}
                   </strong>
                 </p>
-                <p className="mt-1.5 text-[11px] leading-4 text-[#CABAC0]">
+                <p className="mt-1.5 text-[11px] leading-4 text-[#D6C5CB]">
                   {activeBioConfig.description}
                 </p>
               </div>
@@ -323,7 +323,7 @@ export function MediTrackDashboard() {
       </header>
 
       {activeTab === "upload" ? (
-        <div className="relative flex flex-1 flex-col overflow-hidden bg-[#090507]">
+        <div className="relative flex flex-1 flex-col overflow-hidden bg-[#080305]">
           <BloodStream3D
             biologicalState={activeBioState}
             isAnalyzing={isAnalyzing}
@@ -336,11 +336,11 @@ export function MediTrackDashboard() {
           >
             <div className="mx-auto grid max-w-[1200px] grid-cols-1 items-center gap-8 px-4 pt-9 pb-6 sm:px-6 lg:grid-cols-12 lg:pt-12 lg:pb-8">
               <div className="space-y-5 lg:col-span-7">
-                <h1 className="font-display max-w-xl text-4xl font-bold leading-[1.03] tracking-[-0.035em] text-[#F8F2F3] sm:text-[44px]">
+                <h1 className="font-display max-w-xl text-4xl font-bold leading-[1.03] tracking-[-0.035em] text-[#FAF4F5] sm:text-[44px]">
                   Understand every lab report with clinical precision.
                 </h1>
 
-                <p className="max-w-lg text-[15px] leading-6 text-[#CABAC0]">
+                <p className="max-w-lg text-[15px] leading-6 text-[#D6C5CB]">
                   De-identify documents locally, evaluate biomarkers against
                   exact laboratory intervals, and follow longitudinal shifts
                   over time.
@@ -350,7 +350,7 @@ export function MediTrackDashboard() {
                   <button
                     type="button"
                     onClick={focusUploadWorkspace}
-                    className="group inline-flex items-center gap-2 rounded-lg border border-[#F43F5E]/40 bg-[#270A13]/85 px-4 py-2 text-sm font-semibold text-[#FFE4E8] backdrop-blur-md transition-all duration-150 ease-out hover:border-[#FB7185]/65 hover:bg-[#3A0F1D] hover:text-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
+                    className="group inline-flex items-center gap-2 rounded-lg border border-[#FB7185]/40 bg-[#250912]/88 px-4 py-2 text-sm font-semibold text-[#FFE8EC] backdrop-blur-md transition-all duration-150 ease-out hover:border-[#FB7185]/70 hover:bg-[#380E1B] hover:text-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
                   >
                     <span>Upload Lab Report</span>
                     <ArrowRight
@@ -360,9 +360,9 @@ export function MediTrackDashboard() {
                   </button>
                 </div>
 
-                <div className="max-w-full border-t border-[#2C1B22]/90 pt-4">
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#CABAC0]">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-[#F8F2F3]">
+                <div className="max-w-full border-t border-[#2E1A22]/90 pt-4">
+                  <div className="mb-2 flex min-h-5 flex-wrap items-center justify-between gap-2 text-xs leading-4 text-[#D6C5CB]">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[#FAF4F5]">
                       <Activity
                         className="h-3.5 w-3.5 text-[#FB7185]"
                         aria-hidden="true"
@@ -373,13 +373,13 @@ export function MediTrackDashboard() {
                       <button
                         type="button"
                         onClick={() => setManualBioState(null)}
-                        className="font-semibold text-[#FDA4AF] transition active:scale-[0.98] hover:text-white hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
+                        className="inline-flex items-center leading-4 font-semibold text-[#FDA4AF] transition active:scale-[0.98] hover:text-white hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
                       >
                         Sync to Report #{activeReport.report_id}
                       </button>
                     )}
                     {activeReport && manualBioState === null && (
-                      <span className="font-medium text-[#FDA4AF] tabular-nums">
+                      <span className="inline-flex items-center leading-4 font-medium text-[#FDA4AF] tabular-nums">
                         Synced to Report #{activeReport.report_id}
                       </span>
                     )}
@@ -401,13 +401,19 @@ export function MediTrackDashboard() {
                           type="button"
                           onClick={() => setManualBioState(stateId)}
                           aria-pressed={isActive}
-                          className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-all duration-150 ease-out active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] ${
+                          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] ${
                             isActive
-                              ? "border border-[#FB7185]/45 bg-[#C8102E] text-white shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
-                              : "border border-[#2C1B22] bg-[#130A0E]/82 text-[#CABAC0] backdrop-blur-sm hover:border-[#492A36] hover:text-[#F8F2F3]"
+                              ? "border border-[#FB7185]/60 bg-[#2E0B17]/92 text-[#FFF1F3]"
+                              : "border border-[#2E1A22] bg-[#12080C]/84 text-[#CBB9C0] backdrop-blur-sm hover:border-[#4B2B37] hover:text-[#FAF4F5]"
                           }`}
                         >
-                          {cfg.shortLabel}
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isActive ? "bg-[#FB7185]" : "bg-[#5C3A47]"
+                            }`}
+                          />
+                          <span>{cfg.shortLabel}</span>
                         </button>
                       );
                     })}
@@ -468,7 +474,7 @@ export function MediTrackDashboard() {
         </main>
       )}
 
-      <footer className="no-print relative z-20 border-t border-[#2C1B22] bg-[#0B0608] px-6 py-4 text-center text-xs text-[#B5A0A8]">
+      <footer className="no-print relative z-20 border-t border-[#2E1A22] bg-[#0A0507]/92 px-6 py-4 text-center text-xs text-[#B8A2AA] backdrop-blur-sm">
         MediTrack — Local clinical biomarker interpreter (non-diagnostic).
       </footer>
     </div>

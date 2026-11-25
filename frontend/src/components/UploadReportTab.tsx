@@ -168,11 +168,11 @@ export function UploadReportTab({
       aria-labelledby="upload-heading"
       className="animate-enter mx-auto max-w-2xl"
     >
-      <div className="rounded-2xl border border-[#FDA4AF]/22 bg-[#10060A]/68 p-6 shadow-[inset_0_1px_0_rgba(255,228,232,0.09),0_24px_64px_rgba(0,0,0,0.68)] backdrop-blur-lg sm:p-7">
+      <div className="rounded-2xl border border-[#FDA4AF]/22 bg-[#0D0609]/76 p-6 shadow-[inset_0_1px_0_rgba(255,228,232,0.10),0_28px_72px_rgba(0,0,0,0.74)] backdrop-blur-xl sm:p-7">
         <div className="mb-5">
           <h2
             id="upload-heading"
-            className="font-display text-2xl font-bold tracking-tight text-[#F8F2F3]"
+            className="font-display text-2xl font-bold tracking-tight text-[#FAF4F5]"
           >
             Analyze Lab Document
           </h2>
@@ -200,10 +200,10 @@ export function UploadReportTab({
             }}
             className={`flex flex-col items-start justify-center rounded-lg border border-dashed px-5 py-6 transition-all duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] ${
               isUploading
-                ? "cursor-wait border-[#3B232D] bg-[#0D0609]/65 opacity-60"
+                ? "cursor-wait border-[#3E242E] bg-[#0A0407]/70 opacity-60"
                 : isDragging
-                ? "cursor-pointer border-[#FB7185] bg-[#310A16]/75 shadow-[0_0_0_1px_rgba(251,113,133,0.35)]"
-                : "cursor-pointer border-[#573140] bg-[#0D0609]/58 hover:border-[#FB7185]/70 hover:bg-[#1B0910]/74"
+                ? "cursor-pointer border-[#FB7185] bg-[#310A16]/78 shadow-[0_0_0_1px_rgba(251,113,133,0.35)]"
+                : "cursor-pointer border-[#5A3241] bg-[#0A0407]/62 hover:border-[#FB7185]/75 hover:bg-[#1A080F]/76"
             }`}
           >
             <input
@@ -221,13 +221,13 @@ export function UploadReportTab({
                 aria-hidden="true"
               />
               <span>
-                <span className="block text-sm font-semibold text-[#F8F2F3]">
+                <span className="block text-sm font-semibold text-[#FAF4F5]">
                   Select a file{" "}
-                  <span className="font-normal text-[#D2C2C8]">
+                  <span className="font-normal text-[#D6C5CB]">
                     or drag and drop here
                   </span>
                 </span>
-                <span className="mt-0.5 block text-xs text-[#BCA7AE]">
+                <span className="mt-0.5 block text-xs text-[#C2AEB5]">
                   PDF, JPG, JPEG, or PNG up to 10 MB
                 </span>
               </span>
@@ -242,10 +242,10 @@ export function UploadReportTab({
                   aria-hidden="true"
                 />
                 <div className="min-w-0">
-                  <p className="truncate font-medium text-[#F8F2F3]">
+                  <p className="truncate font-medium text-[#FAF4F5]">
                     {selectedFile.name}
                   </p>
-                  <p className="font-mono text-xs text-[#D2C2C8] tabular-nums">
+                  <p className="font-mono text-xs text-[#D6C5CB] tabular-nums">
                     {formatBytes(selectedFile.size)}
                   </p>
                 </div>
@@ -254,7 +254,7 @@ export function UploadReportTab({
                 type="button"
                 onClick={handleClearFile}
                 disabled={isUploading}
-                className="shrink-0 rounded-lg border border-[#442833] bg-[#1B0F14]/90 px-3 py-1.5 text-xs font-medium text-[#F8F2F3] transition-all duration-150 ease-out hover:border-[#5C3645] hover:bg-[#27151D] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:opacity-50"
+                className="shrink-0 rounded-lg border border-[#442833] bg-[#1B0F14]/90 px-3 py-1.5 text-xs font-medium text-[#FAF4F5] transition-all duration-150 ease-out hover:border-[#5C3645] hover:bg-[#27151D] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:opacity-50"
               >
                 Remove
               </button>
@@ -277,8 +277,8 @@ export function UploadReportTab({
                 disabled={isUploading}
                 className="mt-0.5 h-4 w-4 rounded border-[#4F2D3A] bg-[#0D0609] accent-[#C8102E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
               />
-              <span className="text-sm leading-5 text-[#D2C2C8]">
-                <strong className="font-semibold text-[#F8F2F3]">
+              <span className="text-sm leading-5 text-[#D6C5CB]">
+                <strong className="font-semibold text-[#FAF4F5]">
                   Privacy consent:
                 </strong>{" "}
                 Patient names, contact numbers, IDs, and scan headers are
@@ -337,12 +337,12 @@ export function UploadReportTab({
           )}
 
           <div className="flex flex-col gap-3 border-t border-[#341E27] pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-[#BCA7AE]">{quietStatusLine}</p>
+            <p className="text-xs text-[#C2AEB5]">{quietStatusLine}</p>
 
             <button
               type="submit"
               disabled={!selectedFile || !consent || isUploading}
-              className="group inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#C8102E] px-5 text-sm font-semibold text-white transition-all duration-150 ease-out hover:bg-[#DC2140] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:cursor-not-allowed disabled:bg-[#26151C] disabled:text-[#BCA7AE]"
+              className="group inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#C8102E] px-5 text-sm font-semibold text-white transition-all duration-150 ease-out hover:bg-[#DF1B3B] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:cursor-not-allowed disabled:bg-[#26151C] disabled:text-[#C2AEB5]"
             >
               <span>
                 {isUploading ? "Extracting biomarkers..." : "Analyze Lab Report"}

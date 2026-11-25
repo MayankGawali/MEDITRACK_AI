@@ -2,16 +2,16 @@
 
 :root {
   color-scheme: dark;
-  --background: #090507;
-  --foreground: #f8f2f3;
-  --foreground-muted: #cabac0;
-  --foreground-subtle: #b5a0a8;
-  --surface: #12090d;
-  --surface-elevated: #1b0f14;
-  --border: #2c1b22;
-  --border-strong: #492a36;
+  --background: #080305;
+  --foreground: #faf4f5;
+  --foreground-muted: #d6c5cb;
+  --foreground-subtle: #b8a2aa;
+  --surface: #12080c;
+  --surface-elevated: #1a0d12;
+  --border: #2e1a22;
+  --border-strong: #4b2b37;
   --accent-crimson: #c8102e;
-  --accent-crimson-hover: #dc2140;
+  --accent-crimson-hover: #df1b3b;
   --accent-rose: #fda4af;
   --accent-gold: #e5a96d;
   --font-display: "Schibsted Grotesk", system-ui, -apple-system, sans-serif;
@@ -54,17 +54,17 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #090507;
+  background: #080305;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #331e26;
+  background: #351d26;
   border-radius: 9999px;
-  border: 2px solid #090507;
+  border: 2px solid #080305;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #4f2c39;
+  background: #532c3b;
 }
 
 h1,

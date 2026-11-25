@@ -14,10 +14,12 @@ export interface BiologicalStateConfig {
   description: string;
   rbcCount: number;
   deepRbcCount: number;
+  fgRbcCount: number;
   wbcCount: number;
   plateletCount: number;
   moleculeCount: number;
-  rbcWarmth: number; // 0.35 = hypochromic coral-rose, 1.0 = rich oxygenated #C8102E
+  streakCount: number;
+  rbcWarmth: number; // 0.34 = hypochromic coral-rose, 1.0 = rich oxygenated #C8102E
   speedMultiplier: number;
   lipidShare: number;
   streamOpacity: number;
@@ -33,15 +35,17 @@ export const BIOLOGICAL_STATES: Record<
     shortLabel: "Normal Flow",
     description:
       "Balanced erythrocyte density, pulsatile arterial laminar streamlines, and physiological leukocyte/platelet ratios.",
-    rbcCount: 152,
-    deepRbcCount: 68,
-    wbcCount: 6,
-    plateletCount: 24,
-    moleculeCount: 34,
+    rbcCount: 124,
+    deepRbcCount: 54,
+    fgRbcCount: 10,
+    wbcCount: 5,
+    plateletCount: 22,
+    moleculeCount: 32,
+    streakCount: 64,
     rbcWarmth: 1.0,
     speedMultiplier: 1.0,
     lipidShare: 0.24,
-    streamOpacity: 0.26,
+    streamOpacity: 0.28,
   },
   immune: {
     id: "immune",
@@ -49,15 +53,17 @@ export const BIOLOGICAL_STATES: Record<
     shortLabel: "Immune Response (High WBC)",
     description:
       "Elevated frosted-pearl leukocytes rolling along outer vascular streamlines with heightened plasma signaling.",
-    rbcCount: 132,
-    deepRbcCount: 56,
-    wbcCount: 16,
-    plateletCount: 30,
+    rbcCount: 108,
+    deepRbcCount: 46,
+    fgRbcCount: 9,
+    wbcCount: 15,
+    plateletCount: 28,
     moleculeCount: 42,
+    streakCount: 70,
     rbcWarmth: 0.94,
-    speedMultiplier: 1.15,
+    speedMultiplier: 1.16,
     lipidShare: 0.18,
-    streamOpacity: 0.3,
+    streamOpacity: 0.33,
   },
   lipid: {
     id: "lipid",
@@ -65,15 +71,17 @@ export const BIOLOGICAL_STATES: Record<
     shortLabel: "Lipid Surge (High LDL/TG)",
     description:
       "Abundant golden LDL/triglyceride micro-globules suspended in plasma with heavier viscous drag.",
-    rbcCount: 136,
-    deepRbcCount: 58,
-    wbcCount: 7,
-    plateletCount: 30,
+    rbcCount: 112,
+    deepRbcCount: 48,
+    fgRbcCount: 9,
+    wbcCount: 6,
+    plateletCount: 28,
     moleculeCount: 54,
+    streakCount: 58,
     rbcWarmth: 0.92,
     speedMultiplier: 0.84,
     lipidShare: 0.82,
-    streamOpacity: 0.29,
+    streamOpacity: 0.32,
   },
   anemia: {
     id: "anemia",
@@ -81,31 +89,36 @@ export const BIOLOGICAL_STATES: Record<
     shortLabel: "Anemia (Low Hb)",
     description:
       "Sparse hypochromic red blood cells with paler oxygenation tone, reduced ferritin carriers, and faster compensatory flow.",
-    rbcCount: 66,
-    deepRbcCount: 30,
+    rbcCount: 56,
+    deepRbcCount: 24,
+    fgRbcCount: 5,
     wbcCount: 4,
     plateletCount: 16,
     moleculeCount: 22,
+    streakCount: 52,
     rbcWarmth: 0.34,
-    speedMultiplier: 1.28,
+    speedMultiplier: 1.32,
     lipidShare: 0.26,
-    streamOpacity: 0.19,
+    streamOpacity: 0.21,
   },
 };
 
-const MAX_RBC = 165;
-const MAX_DEEP_RBC = 72;
+const MAX_RBC = 132;
+const MAX_DEEP_RBC = 60;
+const MAX_FG_RBC = 12;
 const MAX_WBC = 16;
-const MAX_PLATELET = 34;
+const MAX_PLATELET = 30;
 const MAX_MOLECULE = 54;
-const PLASMA_PARTICLE_COUNT = 260;
+const MAX_STREAK = 72;
+const PLASMA_PARTICLE_COUNT = 240;
 
+const GOLDEN_ANGLE = 2.399963229728653;
 const MAX_YAW_RAD = 0.068;
 const MAX_PITCH_RAD = 0.04;
 const PARALLAX_FRAME_LERP = 0.06;
 
-const BASE_CAMERA_POS = new THREE.Vector3(0, 0, 12.2);
-const BASE_LOOK_AT = new THREE.Vector3(0, -0.05, 0);
+const BASE_CAMERA_POS = new THREE.Vector3(0, 0, 12.4);
+const BASE_LOOK_AT = new THREE.Vector3(0, -0.04, 0);
 
 const NOISE_GRAIN_DATA_URI =
   "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")";
@@ -152,12 +165,11 @@ export function deriveBiologicalStateFromReadings(
 }
 
 function buildBiconcaveRbcGeometry(
-  radialSegments = 24,
-  profileSteps = 14
+  radialSegments = 28,
+  profileSteps = 16
 ): THREE.LatheGeometry {
-  // Parametric Evans-Fung biconcave erythrocyte profile ordered bottom-to-top (-yHalf -> +yHalf)
-  // with neutral radial luminance vertex colors so instanceColor cleanly drives both
-  // oxygenated crimson (#D91432) and hypochromic anemic rose (#E88394).
+  // Evans-Fung parametric biconcave erythrocyte profile ordered bottom-to-top (-yHalf -> +yHalf)
+  // with deep central pallor luma so hemoglobin subsurface tint drives both arterial crimson and anemia.
   const pts: THREE.Vector2[] = [];
   const R = 0.54;
   const steps = profileSteps;
@@ -168,7 +180,7 @@ function buildBiconcaveRbcGeometry(
       0.5 *
       R *
       Math.sqrt(Math.max(0.0001, 1 - rn * rn)) *
-      (0.18 + 1.48 * rn * rn - 0.72 * rn * rn * rn * rn)
+      (0.15 + 1.56 * rn * rn - 0.78 * rn * rn * rn * rn)
     );
   };
 
@@ -191,20 +203,19 @@ function buildBiconcaveRbcGeometry(
 
   const posAttr = geom.getAttribute("position");
   const colors = new Float32Array(posAttr.count * 3);
-  // Neutral grayscale attenuation (thin translucent biconcave dimple -> thick oxygenated belly)
-  const dimpleLuma = new THREE.Color(0x5b3b42);
+  const dimpleLuma = new THREE.Color(0x471b24);
   const bellyLuma = new THREE.Color(0xffffff);
-  const rimLuma = new THREE.Color(0xe5d6da);
+  const rimLuma = new THREE.Color(0xdcc0c8);
   const scratch = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
     const z = posAttr.getZ(i);
     const rn = Math.min(1, Math.hypot(x, z) / R);
-    if (rn < 0.66) {
-      scratch.copy(dimpleLuma).lerp(bellyLuma, Math.pow(rn / 0.66, 1.3));
+    if (rn < 0.65) {
+      scratch.copy(dimpleLuma).lerp(bellyLuma, Math.pow(rn / 0.65, 1.35));
     } else {
-      scratch.copy(bellyLuma).lerp(rimLuma, (rn - 0.66) / 0.34);
+      scratch.copy(bellyLuma).lerp(rimLuma, (rn - 0.65) / 0.35);
     }
     colors[i * 3] = scratch.r;
     colors[i * 3 + 1] = scratch.g;
@@ -216,10 +227,9 @@ function buildBiconcaveRbcGeometry(
 }
 
 function buildOrganicWbcShellGeometry(): THREE.BufferGeometry {
-  // Indexed SphereGeometry with smooth 3D harmonic microvilli displacement evaluated
-  // purely on the unit direction vector so UV seams match identically -> zero flat facets.
-  const radius = 0.43;
-  const geom = new THREE.SphereGeometry(radius, 22, 16);
+  // Smooth multi-harmonic leukocyte membrane evaluated strictly on unit direction -> zero facets
+  const radius = 0.44;
+  const geom = new THREE.SphereGeometry(radius, 24, 18);
   const pos = geom.getAttribute("position");
   const dir = new THREE.Vector3();
 
@@ -228,9 +238,10 @@ function buildOrganicWbcShellGeometry(): THREE.BufferGeometry {
     const len = dir.length() || 1;
     dir.divideScalar(len);
 
-    const waveA = Math.sin(dir.x * 5.2 + dir.y * 3.8) * Math.cos(dir.z * 4.7);
-    const waveB = Math.cos(dir.y * 7.4 - dir.z * 5.1) * Math.sin(dir.x * 6.3);
-    const disp = 1.0 + 0.042 * waveA + 0.022 * waveB;
+    const waveA = Math.sin(dir.x * 5.0 + dir.y * 3.7) * Math.cos(dir.z * 4.5);
+    const waveB = Math.cos(dir.y * 7.2 - dir.z * 4.9) * Math.sin(dir.x * 6.1);
+    const waveC = Math.sin((dir.x + dir.z) * 8.4) * 0.5;
+    const disp = 1.0 + 0.038 * waveA + 0.02 * waveB + 0.012 * waveC;
     pos.setXYZ(
       i,
       dir.x * radius * disp,
@@ -244,11 +255,13 @@ function buildOrganicWbcShellGeometry(): THREE.BufferGeometry {
 }
 
 function buildLobedNucleusGeometry(): THREE.BufferGeometry {
-  // Characteristic 3-lobed neutrophil / leukocyte nucleus packed inside membrane
+  // 5-lobe polymorphic neutrophil nucleus nestled organically inside the frosted membrane
   const lobeSpecs = [
-    { x: -0.092, y: 0.056, z: 0.024, r: 0.132 },
-    { x: 0.102, y: 0.048, z: -0.026, r: 0.124 },
-    { x: 0.006, y: -0.088, z: 0.032, r: 0.128 },
+    { x: -0.095, y: 0.054, z: 0.028, r: 0.105 },
+    { x: 0.088, y: 0.062, z: -0.022, r: 0.098 },
+    { x: 0.024, y: -0.084, z: 0.036, r: 0.102 },
+    { x: -0.052, y: -0.044, z: -0.056, r: 0.086 },
+    { x: 0.058, y: -0.012, z: 0.058, r: 0.082 },
   ];
   const positions: number[] = [];
   const normals: number[] = [];
@@ -294,7 +307,7 @@ interface CurveSample {
 
 function buildDiagonalCurveLut(
   controlPoints: THREE.Vector3[],
-  segments = 180
+  segments = 200
 ): { curve: THREE.CatmullRomCurve3; samples: CurveSample[] } {
   const curve = new THREE.CatmullRomCurve3(
     controlPoints,
@@ -319,47 +332,55 @@ function buildDiagonalCurveLut(
 function buildViewportControlPoints(
   aspect: number,
   camZ: number
-): { main: THREE.Vector3[]; deep: THREE.Vector3[] } {
+): { main: THREE.Vector3[]; deep: THREE.Vector3[]; fg: THREE.Vector3[] } {
   const halfH = camZ * Math.tan(THREE.MathUtils.degToRad(21));
   const halfW = halfH * Math.max(0.35, aspect);
   const isPortrait = aspect < 0.92;
 
   if (isPortrait) {
-    // Portrait / mobile: sweep diagonally across the full vertical scroll stage so
-    // cells pass clearly behind both #workspace-panel and the upper Hero headline.
+    // Portrait / mobile: graceful diagonal river sweeping behind #workspace-panel up-right
     return {
       main: [
-        new THREE.Vector3(-halfW * 1.45, -halfH * 1.08, 1.3),
-        new THREE.Vector3(-halfW * 0.48, -halfH * 0.42, 0.5),
-        new THREE.Vector3(halfW * 0.12, -halfH * 0.04, 0.0),
-        new THREE.Vector3(halfW * 0.62, halfH * 0.48, -0.7),
-        new THREE.Vector3(halfW * 1.42, halfH * 1.1, -2.2),
+        new THREE.Vector3(-halfW * 1.48, -halfH * 1.1, 1.35),
+        new THREE.Vector3(-halfW * 0.44, -halfH * 0.44, 0.52),
+        new THREE.Vector3(halfW * 0.14, -halfH * 0.04, -0.05),
+        new THREE.Vector3(halfW * 0.64, halfH * 0.48, -0.78),
+        new THREE.Vector3(halfW * 1.44, halfH * 1.12, -2.25),
       ],
       deep: [
-        new THREE.Vector3(-halfW * 1.65, -halfH * 0.72, -3.5),
-        new THREE.Vector3(-halfW * 0.25, -halfH * 0.12, -4.8),
-        new THREE.Vector3(halfW * 0.45, halfH * 0.32, -6.2),
-        new THREE.Vector3(halfW * 1.55, halfH * 1.08, -8.8),
+        new THREE.Vector3(-halfW * 1.68, -halfH * 0.72, -4.0),
+        new THREE.Vector3(-halfW * 0.2, -halfH * 0.1, -5.2),
+        new THREE.Vector3(halfW * 0.5, halfH * 0.34, -6.5),
+        new THREE.Vector3(halfW * 1.58, halfH * 1.1, -8.9),
+      ],
+      fg: [
+        new THREE.Vector3(-halfW * 1.38, -halfH * 1.18, 2.9),
+        new THREE.Vector3(halfW * 0.22, -halfH * 0.12, 2.45),
+        new THREE.Vector3(halfW * 1.32, halfH * 1.14, 1.9),
       ],
     };
   }
 
-  // Landscape / desktop / ultrawide: anchor from bottom-left behind #workspace-panel
-  // gracefully sweeping diagonally up-right beside the Hero typography.
+  // Landscape / desktop / ultrawide: bottom-left behind #workspace-panel -> diagonally up-right
   const xSpan = Math.min(halfW, 17.5);
   return {
     main: [
-      new THREE.Vector3(-xSpan * 1.18, -halfH * 1.06, 1.35),
-      new THREE.Vector3(-xSpan * 0.42, -halfH * 0.44, 0.55),
-      new THREE.Vector3(xSpan * 0.08, -halfH * 0.06, 0.0),
-      new THREE.Vector3(xSpan * 0.58, halfH * 0.38, -0.55),
-      new THREE.Vector3(xSpan * 1.24, halfH * 1.08, -1.45),
+      new THREE.Vector3(-xSpan * 1.2, -halfH * 1.08, 1.4),
+      new THREE.Vector3(-xSpan * 0.44, -halfH * 0.46, 0.55),
+      new THREE.Vector3(xSpan * 0.06, -halfH * 0.06, -0.02),
+      new THREE.Vector3(xSpan * 0.58, halfH * 0.38, -0.62),
+      new THREE.Vector3(xSpan * 1.24, halfH * 1.08, -1.55),
     ],
     deep: [
-      new THREE.Vector3(-xSpan * 1.32, -halfH * 0.76, -3.2),
-      new THREE.Vector3(-xSpan * 0.35, -halfH * 0.18, -4.4),
-      new THREE.Vector3(xSpan * 0.35, halfH * 0.28, -5.4),
-      new THREE.Vector3(xSpan * 1.38, halfH * 1.12, -7.2),
+      new THREE.Vector3(-xSpan * 1.34, -halfH * 0.76, -3.6),
+      new THREE.Vector3(-xSpan * 0.32, -halfH * 0.18, -4.8),
+      new THREE.Vector3(xSpan * 0.38, halfH * 0.28, -5.9),
+      new THREE.Vector3(xSpan * 1.4, halfH * 1.14, -7.8),
+    ],
+    fg: [
+      new THREE.Vector3(-xSpan * 1.12, -halfH * 1.18, 3.25),
+      new THREE.Vector3(xSpan * 0.18, -halfH * 0.14, 2.75),
+      new THREE.Vector3(xSpan * 1.16, halfH * 1.1, 2.2),
     ],
   };
 }
@@ -370,7 +391,7 @@ function buildSoftPlasmaRibbonGeometry(
   angleOffset: number,
   halfWidth: number,
   twistTurns: number,
-  segments = 110
+  segments = 120
 ): THREE.BufferGeometry {
   const lutLen = lut.length - 1;
   const positions: number[] = [];
@@ -396,7 +417,7 @@ function buildSoftPlasmaRibbonGeometry(
     radial
       .copy(s0.normal)
       .multiplyScalar(Math.cos(angle) * radius)
-      .addScaledVector(s0.binormal, Math.sin(angle) * radius * 0.74);
+      .addScaledVector(s0.binormal, Math.sin(angle) * radius * 0.76);
     center.add(radial);
 
     if (i === 0) {
@@ -406,11 +427,7 @@ function buildSoftPlasmaRibbonGeometry(
     }
     prevCenter.copy(center);
 
-    // Orient ribbon width orthogonally toward camera + curve cross-axis so it reads like a soft volumetric wisp
-    binormRibbon
-      .set(0, 0, 1)
-      .cross(tangentApprox)
-      .normalize();
+    binormRibbon.set(0, 0, 1).cross(tangentApprox).normalize();
     if (binormRibbon.lengthSq() < 0.001) {
       binormRibbon.copy(s0.binormal);
     }
@@ -465,15 +482,22 @@ function createInstances(
   }
 ): CellInstance[] {
   const out: CellInstance[] = [];
+  const radialShells = 6;
   for (let i = 0; i < maxCount; i++) {
-    const tRand = Math.random();
+    // Stratified golden-angle phyllotaxis lanes + Weyl u sequence prevent clumping
+    // and keep every active prefix (e.g. Anemia 56 vs Normal 124) evenly distributed end-to-end.
+    const shell = ((i % radialShells) + Math.random() * 0.72) / radialShells;
+    const radiusFrac =
+      options.minRadiusFrac +
+      Math.pow(shell, 0.85) * (options.maxRadiusFrac - options.minRadiusFrac);
+    const theta = (i * GOLDEN_ANGLE + Math.random() * 0.42) % (Math.PI * 2);
+    const u = ((i * 0.6180339887498949 + Math.random() * 0.035) % 1 + 1) % 1;
+
     out.push({
-      u: i / maxCount + (Math.random() - 0.5) * (0.65 / maxCount),
-      radiusFrac:
-        options.minRadiusFrac +
-        Math.pow(tRand, 0.78) * (options.maxRadiusFrac - options.minRadiusFrac),
-      theta: Math.random() * Math.PI * 2,
-      spiralSpeed: (Math.random() - 0.5) * 0.42,
+      u,
+      radiusFrac,
+      theta,
+      spiralSpeed: (Math.random() - 0.5) * 0.34,
       baseSpeed:
         options.minSpeed + Math.random() * (options.maxSpeed - options.minSpeed),
       scale:
@@ -517,14 +541,14 @@ function drawStaticFallbackCanvas(
   ctx.clearRect(0, 0, w, h);
 
   // Deep hematologic obsidian base
-  ctx.fillStyle = "#090507";
+  ctx.fillStyle = "#080305";
   ctx.fillRect(0, 0, w, h);
 
   // Volumetric diagonal arterial darkfield aura
   const auraGrad = ctx.createLinearGradient(0, h, w, 0);
-  auraGrad.addColorStop(0, "rgba(150, 12, 38, 0.20)");
-  auraGrad.addColorStop(0.5, "rgba(200, 16, 46, 0.14)");
-  auraGrad.addColorStop(1, "rgba(120, 10, 32, 0.16)");
+  auraGrad.addColorStop(0, "rgba(150, 12, 38, 0.22)");
+  auraGrad.addColorStop(0.5, "rgba(200, 16, 46, 0.16)");
+  auraGrad.addColorStop(1, "rgba(120, 10, 32, 0.18)");
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(-80, h * 1.05);
@@ -537,11 +561,11 @@ function drawStaticFallbackCanvas(
   ctx.fill();
   ctx.restore();
 
-  // Soft wide Gaussian-like plasma wisps (no hard straight wires)
+  // Soft wide Gaussian-like plasma wisps + subtle diagonal flow filaments
   const wispSpecs = [
-    { off: -36, width: 22, color: "rgba(225, 29, 72, 0.11)" },
-    { off: 4, width: 32, color: "rgba(200, 16, 46, 0.14)" },
-    { off: 32, width: 18, color: "rgba(229, 169, 109, 0.08)" },
+    { off: -38, width: 24, color: "rgba(225, 29, 72, 0.13)" },
+    { off: 4, width: 34, color: "rgba(200, 16, 46, 0.16)" },
+    { off: 34, width: 18, color: "rgba(229, 169, 109, 0.10)" },
   ];
   for (const ws of wispSpecs) {
     ctx.save();
@@ -563,28 +587,50 @@ function drawStaticFallbackCanvas(
     ctx.restore();
   }
 
-  // Diagonal biconcave RBCs
-  const rbcTotal = cfg.id === "anemia" ? 11 : cfg.id === "normal" ? 24 : 20;
+  // Diagonal velocity streaks
+  for (let i = 0; i < 18; i++) {
+    const t = (i + 0.2) / 18;
+    const x = w * (0.04 + t * 0.9) + Math.sin(i * 2.3) * 46;
+    const y = h * (0.94 - t * 0.84) + Math.cos(i * 1.9) * 32;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.58);
+    const sGrad = ctx.createLinearGradient(-34, 0, 34, 0);
+    sGrad.addColorStop(0, "rgba(251, 113, 133, 0)");
+    sGrad.addColorStop(0.5, "rgba(251, 113, 133, 0.26)");
+    sGrad.addColorStop(1, "rgba(251, 113, 133, 0)");
+    ctx.strokeStyle = sGrad;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-34, 0);
+    ctx.lineTo(34, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Stratified diagonal biconcave RBCs
+  const rbcTotal = cfg.id === "anemia" ? 10 : cfg.id === "normal" ? 22 : 18;
   for (let i = 0; i < rbcTotal; i++) {
     const t = (i + 0.35) / rbcTotal;
-    const x = w * (0.04 + t * 0.92) + Math.sin(i * 2.1) * 44;
-    const y = h * (0.91 - t * 0.82) + Math.cos(i * 1.7) * 34;
-    const rx = 18 + (i % 4) * 7;
-    const ry = rx * 0.58;
-    const angle = -0.56 + Math.sin(i * 1.3) * 0.3;
+    const lane = ((i % 5) - 2) * 26;
+    const x = w * (0.04 + t * 0.92) + lane * 0.7;
+    const y = h * (0.91 - t * 0.82) + lane;
+    const rx = 18 + (i % 4) * 6;
+    const ry = rx * 0.56;
+    const angle = -0.58 + Math.sin(i * 1.3) * 0.22;
 
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    const grad = ctx.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
+    const grad = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
     if (cfg.rbcWarmth < 0.6) {
-      grad.addColorStop(0, "rgba(110, 32, 48, 0.82)");
-      grad.addColorStop(0.62, "rgba(236, 128, 146, 0.86)");
-      grad.addColorStop(1, "rgba(244, 158, 172, 0.90)");
+      grad.addColorStop(0, "rgba(96, 26, 42, 0.85)");
+      grad.addColorStop(0.6, "rgba(228, 122, 140, 0.88)");
+      grad.addColorStop(1, "rgba(244, 162, 176, 0.88)");
     } else {
-      grad.addColorStop(0, "rgba(62, 5, 18, 0.92)");
-      grad.addColorStop(0.62, "rgba(218, 22, 62, 0.94)");
-      grad.addColorStop(1, "rgba(255, 86, 114, 0.88)");
+      grad.addColorStop(0, "rgba(56, 5, 16, 0.94)");
+      grad.addColorStop(0.6, "rgba(206, 18, 54, 0.94)");
+      grad.addColorStop(1, "rgba(248, 86, 114, 0.86)");
     }
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -593,8 +639,8 @@ function drawStaticFallbackCanvas(
     ctx.restore();
   }
 
-  // Frosted organic WBCs with 3-lobed emerald nucleus
-  const wbcTotal = cfg.id === "immune" ? 7 : cfg.id === "anemia" ? 2 : 3;
+  // Organic WBCs with multi-lobed seafoam-emerald chromatin
+  const wbcTotal = cfg.id === "immune" ? 6 : cfg.id === "anemia" ? 2 : 3;
   for (let i = 0; i < wbcTotal; i++) {
     const t = 0.16 + (i / Math.max(1, wbcTotal)) * 0.72;
     const x = w * t + (i % 2 === 0 ? -28 : 28);
@@ -602,23 +648,24 @@ function drawStaticFallbackCanvas(
     const r = 18 + (i % 2) * 4;
 
     const halo = ctx.createRadialGradient(x, y, r * 0.2, x, y, r);
-    halo.addColorStop(0, "rgba(248, 242, 243, 0.14)");
-    halo.addColorStop(0.7, "rgba(253, 212, 220, 0.22)");
-    halo.addColorStop(1, "rgba(255, 232, 238, 0.48)");
+    halo.addColorStop(0, "rgba(248, 242, 243, 0.10)");
+    halo.addColorStop(0.7, "rgba(253, 212, 220, 0.18)");
+    halo.addColorStop(1, "rgba(255, 232, 238, 0.40)");
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fillStyle = halo;
     ctx.fill();
 
     const lobes = [
-      [-3.2, 2.0, r * 0.23],
-      [3.4, 1.5, r * 0.21],
-      [0.2, -3.2, r * 0.22],
+      [-3.4, 2.0, r * 0.2],
+      [3.2, 1.8, r * 0.19],
+      [0.4, -3.2, r * 0.2],
+      [-1.8, -1.6, r * 0.16],
     ];
     for (const [lx, ly, lr] of lobes) {
       ctx.beginPath();
       ctx.arc(x + lx, y + ly, lr, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(52, 211, 153, 0.82)";
+      ctx.fillStyle = "rgba(94, 234, 212, 0.68)";
       ctx.fill();
     }
   }
@@ -630,11 +677,11 @@ function drawStaticFallbackCanvas(
     const x = w * (0.06 + t * 0.88) + Math.cos(i * 3.1) * 48;
     const y = h * (0.88 - t * 0.76) + Math.sin(i * 2.4) * 36;
     ctx.beginPath();
-    ctx.arc(x, y, i % 3 === 0 ? 4.2 : 2.6, 0, Math.PI * 2);
+    ctx.arc(x, y, i % 3 === 0 ? 4.0 : 2.4, 0, Math.PI * 2);
     ctx.fillStyle =
       i / molTotal < cfg.lipidShare
-        ? "rgba(245, 158, 11, 0.88)"
-        : "rgba(253, 164, 175, 0.72)";
+        ? "rgba(245, 158, 11, 0.86)"
+        : "rgba(253, 164, 175, 0.68)";
     ctx.fill();
   }
 
@@ -746,10 +793,10 @@ export function BloodStream3D({
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.14;
+    renderer.toneMappingExposure = 1.08;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x090507, 0.026);
+    scene.fog = new THREE.FogExp2(0x080305, 0.029);
 
     const initW = container.clientWidth || 1280;
     const initH = container.clientHeight || 820;
@@ -792,23 +839,25 @@ export function BloodStream3D({
           vec2 perp = vec2(-axis.y, axis.x);
 
           float along = dot(p, axis);
-          float wave = 0.045 * sin(along * 3.4 - uTime * 0.95 * uSurge) +
-                       0.022 * cos(along * 6.2 - uTime * 1.45 * uSurge);
+          float wave = 0.048 * sin(along * 3.2 - uTime * 1.05 * uSurge) +
+                       0.022 * cos(along * 5.8 - uTime * 1.55 * uSurge);
           float across = dot(p, perp) - wave;
 
-          float bandCore = exp(-(across * across) / 0.055);
-          float bandHalo = exp(-(across * across) / 0.24);
+          float bandCore = exp(-(across * across) / 0.062);
+          float bandHalo = exp(-(across * across) / 0.26);
 
-          // Gently darken top-left quadrant so hero typography reads effortlessly
-          float heroMask = smoothstep(-0.22, 0.38, vUv.x + (1.0 - vUv.y) * 0.55);
+          // Traveling systolic light wave moving diagonally bottom-left -> top-right
+          float pulseTravel = 0.72 + 0.34 * pow(0.5 + 0.5 * sin(along * 2.8 - uTime * 2.9 * uSurge), 2.5);
 
-          vec3 oxblood = mix(vec3(0.32, 0.08, 0.14), vec3(0.42, 0.02, 0.08), uWarmth);
-          vec3 arterial = mix(vec3(0.68, 0.26, 0.34), vec3(0.84, 0.05, 0.16), uWarmth);
-          vec3 lipidAmber = vec3(0.56, 0.34, 0.11) * max(0.0, uLipidShare - 0.3) * 0.65;
+          // Gently darken top-left quadrant so hero typography stays effortless to read
+          float heroMask = smoothstep(-0.28, 0.42, vUv.x + (1.0 - vUv.y) * 0.55);
 
-          float shimmer = 0.85 + 0.15 * sin(along * 5.0 - uTime * 1.8 * uSurge);
-          vec3 glow = (oxblood * bandHalo * 0.34 + (arterial + lipidAmber) * bandCore * 0.36) *
-                      (0.84 + 0.24 * (uPulse - 1.0)) * shimmer * (0.42 + 0.58 * heroMask);
+          vec3 oxblood = mix(vec3(0.30, 0.08, 0.14), vec3(0.40, 0.02, 0.08), uWarmth);
+          vec3 arterial = mix(vec3(0.64, 0.25, 0.33), vec3(0.82, 0.05, 0.16), uWarmth);
+          vec3 lipidAmber = vec3(0.58, 0.35, 0.11) * max(0.0, uLipidShare - 0.3) * 0.72;
+
+          vec3 glow = (oxblood * bandHalo * 0.32 + (arterial + lipidAmber) * bandCore * 0.38) *
+                      (0.84 + 0.22 * (uPulse - 1.0)) * pulseTravel * (0.34 + 0.66 * heroMask);
 
           gl_FragColor = vec4(glow, 1.0);
         }
@@ -823,41 +872,41 @@ export function BloodStream3D({
     backdropMesh.renderOrder = -10;
     scene.add(backdropMesh);
 
-    // Cinematic darkfield hematology 3-point lighting
-    const hemiLight = new THREE.HemisphereLight(0xffe8ec, 0x20060d, 1.05);
+    // Cinematic darkfield hematology 3-point lighting (soft warm key + deep crimson backlight)
+    const hemiLight = new THREE.HemisphereLight(0xffe8ec, 0x1b040a, 1.0);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1f3, 2.35);
-    keyLight.position.set(6.5, 9.5, 11.0);
+    const keyLight = new THREE.DirectionalLight(0xfff0f2, 1.95);
+    keyLight.position.set(6.2, 9.2, 10.5);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xff4264, 2.35);
-    rimLight.position.set(-9.0, -5.5, -6.5);
+    const rimLight = new THREE.DirectionalLight(0xff385d, 2.55);
+    rimLight.position.set(-8.5, -5.0, -7.0);
     scene.add(rimLight);
 
-    const crimsonCoreLight = new THREE.PointLight(0xd91432, 2.4, 28);
-    crimsonCoreLight.position.set(0.8, -0.4, 5.8);
+    const crimsonCoreLight = new THREE.PointLight(0xd91432, 2.15, 28);
+    crimsonCoreLight.position.set(0.9, -0.3, 5.5);
     scene.add(crimsonCoreLight);
 
-    // 1. Primary Foreground RBC InstancedMesh (Hemoglobin subsurface Fresnel translucency)
+    // 1. Primary Foreground RBC InstancedMesh (Velvety organic hemoglobin SSS — zero plastic shine)
     const rbcSssUniforms = {
-      uSssTint: { value: new THREE.Color(0xff203f) },
+      uSssTint: { value: new THREE.Color(0xff2345) },
       uPulseGlow: { value: 0.45 },
     };
-    const rbcGeom = buildBiconcaveRbcGeometry(22, 14);
+    const rbcGeom = buildBiconcaveRbcGeometry(28, 16);
     const deepRbcGeom = buildBiconcaveRbcGeometry(16, 10);
     const rbcMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.34,
+      roughness: 0.52,
       metalness: 0.0,
-      clearcoat: 0.28,
-      clearcoatRoughness: 0.36,
-      sheen: 0.88,
-      sheenRoughness: 0.36,
-      sheenColor: new THREE.Color(0xff8fa3),
-      emissive: new THREE.Color(0x28030a),
-      emissiveIntensity: 0.36,
+      clearcoat: 0.08,
+      clearcoatRoughness: 0.56,
+      sheen: 0.58,
+      sheenRoughness: 0.58,
+      sheenColor: new THREE.Color(0xff8ea3),
+      emissive: new THREE.Color(0x260309),
+      emissiveIntensity: 0.34,
     });
     rbcMat.onBeforeCompile = (shader) => {
       shader.uniforms.uSssTint = rbcSssUniforms.uSssTint;
@@ -871,9 +920,12 @@ export function BloodStream3D({
           "#include <emissivemap_fragment>",
           `#include <emissivemap_fragment>
           vec3 rbcViewDir = normalize(vViewPosition);
-          float rbcNdotV = clamp(abs(dot(normalize(normal), rbcViewDir)), 0.0, 1.0);
-          float rbcRim = pow(1.0 - rbcNdotV, 2.35);
-          totalEmissiveRadiance += uSssTint * rbcRim * uPulseGlow;
+          vec3 rbcNorm = normalize(normal);
+          float rbcNdotV = clamp(abs(dot(rbcNorm, rbcViewDir)), 0.0, 1.0);
+          float rbcRim = pow(1.0 - rbcNdotV, 2.25);
+          // Subsurface backlit glow through thin biconcave membrane center
+          float rbcBack = pow(clamp(dot(rbcNorm, normalize(vec3(-0.45, -0.35, -0.82))), 0.0, 1.0), 1.6);
+          totalEmissiveRadiance += uSssTint * (rbcRim * uPulseGlow + rbcBack * 0.22);
           `
         );
     };
@@ -882,14 +934,52 @@ export function BloodStream3D({
     rbcMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(rbcMesh);
 
+    // 1b. Foreground Soft-Focus Bokeh RBC Layer (macro lens depth-of-field)
+    const fgRbcMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.58,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.19,
+      depthWrite: false,
+      emissive: new THREE.Color(0x880f26),
+      emissiveIntensity: 0.55,
+    });
+    fgRbcMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSssTint = rbcSssUniforms.uSssTint;
+      shader.fragmentShader =
+        `
+        uniform vec3 uSssTint;
+        ` +
+        shader.fragmentShader.replace(
+          "#include <emissivemap_fragment>",
+          `#include <emissivemap_fragment>
+          vec3 fgViewDir = normalize(vViewPosition);
+          float fgNdotV = clamp(abs(dot(normalize(normal), fgViewDir)), 0.0, 1.0);
+          float fgRim = pow(1.0 - fgNdotV, 1.9);
+          totalEmissiveRadiance += uSssTint * fgRim * 0.65;
+          diffuseColor.a *= mix(0.45, 1.15, fgRim);
+          `
+        );
+    };
+    const fgRbcMesh = new THREE.InstancedMesh(
+      deepRbcGeom,
+      fgRbcMat,
+      MAX_FG_RBC
+    );
+    fgRbcMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    fgRbcMesh.renderOrder = 3;
+    scene.add(fgRbcMesh);
+
     // 2. Deep Capillary Background RBC InstancedMesh (Opaque fog-faded depth-of-field layer)
     const deepRbcMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.56,
+      roughness: 0.62,
       metalness: 0.0,
-      emissive: new THREE.Color(0x1e0308),
-      emissiveIntensity: 0.25,
+      emissive: new THREE.Color(0x1a0207),
+      emissiveIntensity: 0.22,
     });
     const deepRbcMesh = new THREE.InstancedMesh(
       deepRbcGeom,
@@ -899,21 +989,21 @@ export function BloodStream3D({
     deepRbcMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(deepRbcMesh);
 
-    // 3. Smooth Organic Leukocyte (WBC) InstancedMeshes (Zero flat facets + Fresnel halo)
+    // 3. Organic Leukocytes (WBC) with translucent Fresnel membrane & multi-lobed chromatin
     const wbcShellGeom = buildOrganicWbcShellGeometry();
     const wbcShellMat = new THREE.MeshPhysicalMaterial({
       color: 0xfff5f7,
-      roughness: 0.28,
+      roughness: 0.34,
       metalness: 0.0,
       transparent: true,
-      opacity: 0.42,
-      clearcoat: 0.25,
-      clearcoatRoughness: 0.35,
-      sheen: 0.9,
-      sheenRoughness: 0.3,
+      opacity: 0.34,
+      clearcoat: 0.16,
+      clearcoatRoughness: 0.45,
+      sheen: 0.78,
+      sheenRoughness: 0.38,
       sheenColor: new THREE.Color(0xffe4ea),
-      emissive: new THREE.Color(0x2d1822),
-      emissiveIntensity: 0.25,
+      emissive: new THREE.Color(0x28151e),
+      emissiveIntensity: 0.22,
       depthWrite: false,
     });
     wbcShellMat.onBeforeCompile = (shader) => {
@@ -922,9 +1012,9 @@ export function BloodStream3D({
         `#include <emissivemap_fragment>
         vec3 wbcViewDir = normalize(vViewPosition);
         float wbcNdotV = clamp(abs(dot(normalize(normal), wbcViewDir)), 0.0, 1.0);
-        float wbcHalo = pow(1.0 - wbcNdotV, 1.85);
-        totalEmissiveRadiance += vec3(0.95, 0.86, 0.90) * wbcHalo * 0.48;
-        diffuseColor.a = mix(0.18, 0.68, wbcHalo);
+        float wbcHalo = pow(1.0 - wbcNdotV, 2.1);
+        totalEmissiveRadiance += vec3(0.92, 0.84, 0.88) * wbcHalo * 0.36;
+        diffuseColor.a = mix(0.10, 0.52, wbcHalo);
         `
       );
     };
@@ -938,10 +1028,12 @@ export function BloodStream3D({
 
     const wbcNucleusGeom = buildLobedNucleusGeometry();
     const wbcNucleusMat = new THREE.MeshStandardMaterial({
-      color: 0x6ee7b7,
-      emissive: 0x10b981,
-      emissiveIntensity: 0.95,
-      roughness: 0.28,
+      color: 0x5eead4,
+      emissive: 0x0d9488,
+      emissiveIntensity: 0.58,
+      roughness: 0.38,
+      transparent: true,
+      opacity: 0.84,
     });
     const wbcNucleusMesh = new THREE.InstancedMesh(
       wbcNucleusGeom,
@@ -952,69 +1044,118 @@ export function BloodStream3D({
     scene.add(wbcNucleusMesh);
 
     // 4. Platelet InstancedMesh (Smooth lenticular warm serum-amber bio-discs)
-    const pltGeom = new THREE.SphereGeometry(0.12, 12, 9);
-    pltGeom.scale(1.38, 0.36, 0.95);
+    const pltGeom = new THREE.SphereGeometry(0.115, 12, 9);
+    pltGeom.scale(1.42, 0.34, 0.94);
     const pltMat = new THREE.MeshStandardMaterial({
       color: 0xf6c46d,
       emissive: 0x78350f,
-      emissiveIntensity: 0.36,
-      roughness: 0.32,
-      metalness: 0.06,
+      emissiveIntensity: 0.34,
+      roughness: 0.38,
+      metalness: 0.04,
     });
     const pltMesh = new THREE.InstancedMesh(pltGeom, pltMat, MAX_PLATELET);
     pltMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(pltMesh);
 
     // 5. Biomarker Micro-Molecules InstancedMesh
-    const molGeom = new THREE.SphereGeometry(0.082, 14, 10);
+    const molGeom = new THREE.SphereGeometry(0.078, 14, 10);
     const molMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.22,
-      metalness: 0.06,
+      roughness: 0.28,
+      metalness: 0.04,
       emissive: new THREE.Color(0x2c140e),
-      emissiveIntensity: 0.35,
+      emissiveIntensity: 0.34,
     });
     const molMesh = new THREE.InstancedMesh(molGeom, molMat, MAX_MOLECULE);
     molMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(molMesh);
 
-    // 6. Soft Gaussian Organic Plasma Flow Ribbons (No rigid wireframe laser tubes)
+    // 5b. Laminar Velocity Micro-Streaks (Tangent-aligned translucent fluid filaments)
+    const streakGeom = new THREE.PlaneGeometry(0.055, 1.45);
+    const streakMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0xfb7185) },
+        uOpacity: { value: 0.22 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float along = sin(vUv.y * 3.14159265);
+          float across = exp(-pow((vUv.x - 0.5) * 3.4, 2.0));
+          float alpha = pow(max(0.0, along), 1.4) * across * uOpacity;
+          if (alpha < 0.005) discard;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const streakMesh = new THREE.InstancedMesh(
+      streakGeom,
+      streakMat,
+      MAX_STREAK
+    );
+    streakMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(streakMesh);
+
+    // 6. Soft Gaussian Organic Plasma Flow Ribbons
     const ribbonConfigs = [
       {
-        radius: 0.8,
+        radius: 0.72,
         angleOffset: 0.0,
-        speed: 1.45,
+        speed: 1.55,
         color: new THREE.Color(0xe11d48),
-        alpha: 0.28,
-        halfWidth: 0.34,
-        twist: 2.6,
-      },
-      {
-        radius: 1.35,
-        angleOffset: 1.8,
-        speed: 1.15,
-        color: new THREE.Color(0xe5a96d),
-        alpha: 0.16,
-        halfWidth: 0.26,
-        twist: 2.2,
-      },
-      {
-        radius: 1.8,
-        angleOffset: 3.4,
-        speed: 1.65,
-        color: new THREE.Color(0xfb7185),
-        alpha: 0.22,
-        halfWidth: 0.3,
-        twist: 2.8,
-      },
-      {
-        radius: 1.1,
-        angleOffset: 4.8,
-        speed: 1.3,
-        color: new THREE.Color(0xc8102e),
-        alpha: 0.25,
+        alpha: 0.32,
         halfWidth: 0.38,
-        twist: 2.4,
+        twist: 2.5,
+      },
+      {
+        radius: 1.38,
+        angleOffset: 1.55,
+        speed: 1.22,
+        color: new THREE.Color(0xe5a96d),
+        alpha: 0.18,
+        halfWidth: 0.28,
+        twist: 2.1,
+      },
+      {
+        radius: 1.88,
+        angleOffset: 3.15,
+        speed: 1.72,
+        color: new THREE.Color(0xfb7185),
+        alpha: 0.24,
+        halfWidth: 0.32,
+        twist: 2.7,
+      },
+      {
+        radius: 1.08,
+        angleOffset: 4.7,
+        speed: 1.38,
+        color: new THREE.Color(0xc8102e),
+        alpha: 0.28,
+        halfWidth: 0.42,
+        twist: 2.3,
+      },
+      {
+        radius: 2.15,
+        angleOffset: 5.5,
+        speed: 1.48,
+        color: new THREE.Color(0x9f1239),
+        alpha: 0.22,
+        halfWidth: 0.46,
+        twist: 1.9,
       },
     ];
 
@@ -1034,14 +1175,14 @@ export function BloodStream3D({
       varying vec2 vUv;
 
       void main() {
-        float endFade = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+        float endFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
         float crossDist = (vUv.y - 0.5) * 2.0;
-        float gaussian = exp(-crossDist * crossDist * 5.2);
-        float waveA = 0.5 + 0.5 * sin(vUv.x * 22.0 - uTime * uSpeed * 2.4);
-        float waveB = 0.5 + 0.5 * sin(vUv.x * 9.5 - uTime * uSpeed * 1.3 + 1.4);
+        float gaussian = exp(-crossDist * crossDist * 4.8);
+        float waveA = 0.5 + 0.5 * sin(vUv.x * 24.0 - uTime * uSpeed * 2.5);
+        float waveB = 0.5 + 0.5 * sin(vUv.x * 10.0 - uTime * uSpeed * 1.4 + 1.4);
         float pulse = pow(waveA, 2.0) * 0.68 + waveB * 0.32;
-        float coreAlpha = uOpacity * endFade * gaussian * (0.24 + 0.76 * pulse);
-        gl_FragColor = vec4(uColor * (0.88 + pulse * 0.5), coreAlpha);
+        float coreAlpha = uOpacity * endFade * gaussian * (0.26 + 0.74 * pulse);
+        gl_FragColor = vec4(uColor * (0.9 + pulse * 0.52), coreAlpha);
       }
     `;
 
@@ -1049,6 +1190,8 @@ export function BloodStream3D({
     let lutLen = 0;
     let deepLut: CurveSample[] = [];
     let deepLutLen = 0;
+    let fgLut: CurveSample[] = [];
+    let fgLutLen = 0;
     const streamMeshes: Array<{
       geom: THREE.BufferGeometry;
       mat: THREE.ShaderMaterial;
@@ -1086,13 +1229,17 @@ export function BloodStream3D({
 
     function rebuildStreamGeometry(aspect: number, camZ: number) {
       const pts = buildViewportControlPoints(aspect, camZ);
-      const mainBuilt = buildDiagonalCurveLut(pts.main, 180);
+      const mainBuilt = buildDiagonalCurveLut(pts.main, 200);
       curveLut = mainBuilt.samples;
       lutLen = curveLut.length - 1;
 
       const deepBuilt = buildDiagonalCurveLut(pts.deep, 140);
       deepLut = deepBuilt.samples;
       deepLutLen = deepLut.length - 1;
+
+      const fgBuilt = buildDiagonalCurveLut(pts.fg, 100);
+      fgLut = fgBuilt.samples;
+      fgLutLen = fgLut.length - 1;
 
       for (const sm of streamMeshes) {
         const nextGeom = buildSoftPlasmaRibbonGeometry(
@@ -1101,7 +1248,7 @@ export function BloodStream3D({
           sm.rc.angleOffset,
           sm.rc.halfWidth,
           sm.rc.twist,
-          110
+          120
         );
         sm.mesh.geometry = nextGeom;
         sm.geom.dispose();
@@ -1118,11 +1265,11 @@ export function BloodStream3D({
     const particleMeta = Array.from(
       { length: PLASMA_PARTICLE_COUNT },
       (_, i) => ({
-        u: (i / PLASMA_PARTICLE_COUNT + Math.random() * 0.05) % 1,
+        u: (i / PLASMA_PARTICLE_COUNT + Math.random() * 0.04) % 1,
         radiusFrac: 0.14 + Math.random() * 1.15,
-        theta: Math.random() * Math.PI * 2,
-        spiral: (Math.random() - 0.5) * 0.5,
-        speed: 0.062 + Math.random() * 0.08,
+        theta: (i * GOLDEN_ANGLE) % (Math.PI * 2),
+        spiral: (Math.random() - 0.5) * 0.44,
+        speed: 0.068 + Math.random() * 0.085,
       })
     );
 
@@ -1130,7 +1277,7 @@ export function BloodStream3D({
       new THREE.Color(0xfda4af),
       new THREE.Color(0xe5a96d),
       new THREE.Color(0xfb7185),
-      new THREE.Color(0x6ee7b7),
+      new THREE.Color(0x5eead4),
     ];
 
     for (let i = 0; i < PLASMA_PARTICLE_COUNT; i++) {
@@ -1138,7 +1285,7 @@ export function BloodStream3D({
       particleColors[i * 3] = c.r;
       particleColors[i * 3 + 1] = c.g;
       particleColors[i * 3 + 2] = c.b;
-      particleSizes[i] = 9 + (i % 6) * 4.2;
+      particleSizes[i] = 8 + (i % 6) * 4.0;
     }
 
     const plasmaGeom = new THREE.BufferGeometry();
@@ -1176,7 +1323,7 @@ export function BloodStream3D({
           float dist = length(gl_PointCoord - vec2(0.5));
           if (dist > 0.5) discard;
           float glow = exp(-dist * dist * 16.0);
-          gl_FragColor = vec4(vColor, glow * 0.56);
+          gl_FragColor = vec4(vColor, glow * 0.54);
         }
       `,
       vertexColors: true,
@@ -1190,49 +1337,67 @@ export function BloodStream3D({
     // Instance pools
     const initialCfg = configRef.current;
     const rbcData = createInstances(MAX_RBC, initialCfg.rbcCount, {
-      minRadiusFrac: 0.06,
-      maxRadiusFrac: 0.94,
-      minSpeed: 0.044,
-      maxSpeed: 0.072,
+      minRadiusFrac: 0.08,
+      maxRadiusFrac: 0.96,
+      minSpeed: 0.048,
+      maxSpeed: 0.074,
       minScale: 0.72,
       maxScale: 1.14,
-      spinMultiplier: 1.2,
+      spinMultiplier: 0.95,
     });
     const deepRbcData = createInstances(MAX_DEEP_RBC, initialCfg.deepRbcCount, {
-      minRadiusFrac: 0.08,
-      maxRadiusFrac: 1.12,
-      minSpeed: 0.028,
-      maxSpeed: 0.046,
+      minRadiusFrac: 0.1,
+      maxRadiusFrac: 1.15,
+      minSpeed: 0.03,
+      maxSpeed: 0.048,
       minScale: 0.54,
       maxScale: 0.88,
-      spinMultiplier: 0.85,
+      spinMultiplier: 0.72,
+    });
+    const fgRbcData = createInstances(MAX_FG_RBC, initialCfg.fgRbcCount, {
+      minRadiusFrac: 0.65,
+      maxRadiusFrac: 1.25,
+      minSpeed: 0.072,
+      maxSpeed: 0.105,
+      minScale: 1.34,
+      maxScale: 1.72,
+      spinMultiplier: 0.6,
     });
     const wbcData = createInstances(MAX_WBC, initialCfg.wbcCount, {
-      minRadiusFrac: 0.34,
-      maxRadiusFrac: 0.86,
-      minSpeed: 0.03,
+      minRadiusFrac: 0.42,
+      maxRadiusFrac: 0.88,
+      minSpeed: 0.032,
       maxSpeed: 0.046,
-      minScale: 0.96,
-      maxScale: 1.28,
-      spinMultiplier: 0.65,
+      minScale: 0.94,
+      maxScale: 1.22,
+      spinMultiplier: 0.52,
     });
     const pltData = createInstances(MAX_PLATELET, initialCfg.plateletCount, {
-      minRadiusFrac: 0.56,
+      minRadiusFrac: 0.58,
       maxRadiusFrac: 0.98,
-      minSpeed: 0.056,
-      maxSpeed: 0.094,
+      minSpeed: 0.06,
+      maxSpeed: 0.098,
       minScale: 0.74,
-      maxScale: 1.22,
-      spinMultiplier: 2.5,
+      maxScale: 1.18,
+      spinMultiplier: 2.2,
     });
     const molData = createInstances(MAX_MOLECULE, initialCfg.moleculeCount, {
-      minRadiusFrac: 0.14,
+      minRadiusFrac: 0.16,
       maxRadiusFrac: 0.98,
-      minSpeed: 0.052,
-      maxSpeed: 0.088,
+      minSpeed: 0.056,
+      maxSpeed: 0.09,
       minScale: 0.76,
-      maxScale: 1.3,
-      spinMultiplier: 0.95,
+      maxScale: 1.26,
+      spinMultiplier: 0.85,
+    });
+    const streakData = createInstances(MAX_STREAK, initialCfg.streakCount, {
+      minRadiusFrac: 0.06,
+      maxRadiusFrac: 1.05,
+      minSpeed: 0.11,
+      maxSpeed: 0.175,
+      minScale: 0.72,
+      maxScale: 1.35,
+      spinMultiplier: 0.0,
     });
 
     const dummy = new THREE.Object3D();
@@ -1249,16 +1414,18 @@ export function BloodStream3D({
     const colorScratch = new THREE.Color();
     const colorRichScratch = new THREE.Color();
 
-    const richCrimson = new THREE.Color(0xe1163b);
-    const deepOxblood = new THREE.Color(0x8f0d24);
-    const deepBackgroundRuby = new THREE.Color(0x630b1d);
-    const paleAnemiaBase = new THREE.Color(0xf08c9a);
-    const paleAnemiaAlt = new THREE.Color(0xc95266);
+    const richCrimson = new THREE.Color(0xd11134);
+    const deepOxblood = new THREE.Color(0x820a20);
+    const deepBackgroundRuby = new THREE.Color(0x5c081a);
+    const paleAnemiaBase = new THREE.Color(0xe68c9b);
+    const paleAnemiaAlt = new THREE.Color(0xb84c60);
     const sssArterial = new THREE.Color(0xff2345);
-    const sssAnemia = new THREE.Color(0xfb8da0);
-    const emeraldO2 = new THREE.Color(0x34d399);
+    const sssAnemia = new THREE.Color(0xf48da0);
+    const emeraldO2 = new THREE.Color(0x5eead4);
     const goldLipid = new THREE.Color(0xf59e0b);
     const rubyIron = new THREE.Color(0xfb7185);
+    const streakArterial = new THREE.Color(0xfb7185);
+    const streakLipid = new THREE.Color(0xe5a96d);
 
     let scrollFrac = Math.min(1, Math.max(0, window.scrollY / 520));
     let currentYaw = 0;
@@ -1276,12 +1443,24 @@ export function BloodStream3D({
     let lastTime = performance.now();
     let rafId = 0;
 
+    function evalTravelingPulse(uPos: number, simTime: number): number {
+      const wavePhase =
+        (((simTime * 0.96 - uPos * 0.85) % 1) + 1) % 1;
+      const systole = Math.exp(-Math.pow((wavePhase - 0.18) / 0.11, 2));
+      const dicrotic =
+        0.42 * Math.exp(-Math.pow((wavePhase - 0.44) / 0.13, 2));
+      return 1.0 + 0.46 * (systole + dicrotic);
+    }
+
     function applyPaletteColors(warmthVal: number, lipidVal: number) {
       const warmthBucket = warmthVal.toFixed(2);
       if (warmthBucket !== lastWarmthBucket) {
         lastWarmthBucket = warmthBucket;
-        // Blend cleanly from hypochromic rose-coral (warmth ~0.34) to saturated arterial (1.0)
-        const arterialMix = THREE.MathUtils.clamp((warmthVal - 0.34) / 0.66, 0, 1);
+        const arterialMix = THREE.MathUtils.clamp(
+          (warmthVal - 0.34) / 0.66,
+          0,
+          1
+        );
 
         rbcSssUniforms.uSssTint.value
           .copy(sssAnemia)
@@ -1294,11 +1473,24 @@ export function BloodStream3D({
             .lerp(paleAnemiaAlt, item.seedColorFactor * 0.65);
           const cRich = colorRichScratch
             .copy(richCrimson)
-            .lerp(deepOxblood, item.seedColorFactor * 0.5);
+            .lerp(deepOxblood, item.seedColorFactor * 0.52);
           cPale.lerp(cRich, arterialMix);
           rbcMesh.setColorAt(i, cPale);
         }
         if (rbcMesh.instanceColor) rbcMesh.instanceColor.needsUpdate = true;
+
+        for (let i = 0; i < MAX_FG_RBC; i++) {
+          const item = fgRbcData[i];
+          const cPale = colorScratch
+            .copy(paleAnemiaBase)
+            .lerp(paleAnemiaAlt, item.seedColorFactor * 0.5);
+          const cRich = colorRichScratch
+            .copy(richCrimson)
+            .lerp(deepOxblood, item.seedColorFactor * 0.45);
+          cPale.lerp(cRich, arterialMix);
+          fgRbcMesh.setColorAt(i, cPale);
+        }
+        if (fgRbcMesh.instanceColor) fgRbcMesh.instanceColor.needsUpdate = true;
 
         for (let i = 0; i < MAX_DEEP_RBC; i++) {
           const item = deepRbcData[i];
@@ -1331,6 +1523,10 @@ export function BloodStream3D({
           molMesh.setColorAt(i, colorScratch);
         }
         if (molMesh.instanceColor) molMesh.instanceColor.needsUpdate = true;
+
+        streakMat.uniforms.uColor.value
+          .copy(streakArterial)
+          .lerp(streakLipid, THREE.MathUtils.clamp((lipidVal - 0.24) / 0.6, 0, 0.65));
       }
     }
 
@@ -1345,7 +1541,7 @@ export function BloodStream3D({
           ? BASE_CAMERA_POS.z + (0.85 - aspect) * 1.9
           : BASE_CAMERA_POS.z;
 
-      let cardiacPulse = 1.0;
+      let globalCardiacPulse = 1.0;
 
       if (animate) {
         elapsedSimTime += dt;
@@ -1356,11 +1552,7 @@ export function BloodStream3D({
         smoothStreamOpacity +=
           (cfg.streamOpacity - smoothStreamOpacity) * blendAlpha;
 
-        // Authentic ~68 BPM systolic + dicrotic-notch cardiac pulse wave
-        const phase = (elapsedSimTime * 1.13) % 1;
-        const systole = Math.exp(-Math.pow((phase - 0.18) / 0.09, 2));
-        const dicrotic = 0.42 * Math.exp(-Math.pow((phase - 0.42) / 0.12, 2));
-        cardiacPulse = 1.0 + 0.36 * (systole + dicrotic);
+        globalCardiacPulse = evalTravelingPulse(0.5, elapsedSimTime);
 
         const targetSurge = analyzingRef.current ? 2.25 : 1.0;
         surgeFactor += (targetSurge - surgeFactor) * Math.min(1, dt * 3.5);
@@ -1405,22 +1597,25 @@ export function BloodStream3D({
       applyPaletteColors(smoothWarmth, smoothLipidShare);
 
       rbcSssUniforms.uPulseGlow.value =
-        (0.42 + 0.28 * (cardiacPulse - 1.0)) *
-        (analyzingRef.current ? 1.25 : 1.0);
+        (0.4 + 0.26 * (globalCardiacPulse - 1.0)) *
+        (analyzingRef.current ? 1.22 : 1.0);
 
       backdropUniforms.uTime.value = elapsedSimTime;
       backdropUniforms.uAspect.value = aspect;
-      backdropUniforms.uPulse.value = cardiacPulse;
+      backdropUniforms.uPulse.value = globalCardiacPulse;
       backdropUniforms.uWarmth.value = smoothWarmth;
       backdropUniforms.uLipidShare.value = smoothLipidShare;
       backdropUniforms.uSurge.value = surgeFactor;
 
-      // Animate organic Gaussian plasma ribbons
+      streakMat.uniforms.uOpacity.value =
+        (0.18 + (globalCardiacPulse - 1.0) * 0.12) *
+        (analyzingRef.current ? 1.5 : 1.0);
+
       for (const sm of streamMeshes) {
         sm.mat.uniforms.uTime.value = elapsedSimTime * surgeFactor;
         sm.mat.uniforms.uOpacity.value =
           sm.baseAlpha *
-          (smoothStreamOpacity / 0.26) *
+          (smoothStreamOpacity / 0.28) *
           (analyzingRef.current ? 1.45 : 1.0);
       }
 
@@ -1447,7 +1642,7 @@ export function BloodStream3D({
         lumenMaxRadius: number,
         shearOuterFast: boolean,
         enableWake: boolean,
-        alignWithTangent: boolean
+        alignWithTangent: "jeffery" | "strict" | "free"
       ) {
         let visibleCount = 0;
 
@@ -1468,19 +1663,20 @@ export function BloodStream3D({
           if (item.livePresence <= 0.015) continue;
 
           if (animate) {
+            const localPulse = evalTravelingPulse(item.u, elapsedSimTime);
             const laminar = shearOuterFast
-              ? 0.8 + 0.45 * item.radiusFrac
-              : 0.36 + 0.64 * (1 - item.radiusFrac * item.radiusFrac);
+              ? 0.82 + 0.42 * item.radiusFrac
+              : 0.4 + 0.6 * (1 - item.radiusFrac * item.radiusFrac);
             item.u +=
               item.baseSpeed *
               laminar *
               smoothSpeedMult *
               surgeFactor *
-              cardiacPulse *
+              localPulse *
               dt;
             if (item.u > 1) item.u -= 1;
             item.theta += item.spiralSpeed * dt * smoothSpeedMult;
-            item.rotX += item.spinX * dt * surgeFactor * cardiacPulse;
+            item.rotX += item.spinX * dt * surgeFactor * localPulse;
             item.rotY += item.spinY * dt * surgeFactor;
             item.rotZ += item.spinZ * dt * surgeFactor;
           }
@@ -1540,13 +1736,15 @@ export function BloodStream3D({
 
           dummy.position.copy(posScratch);
 
-          if (alignWithTangent) {
-            // Subtle Jeffery-orbit flow alignment with organic tumbling
+          if (alignWithTangent === "strict") {
+            tangentQuat.setFromUnitVectors(upForward, s0.tangent);
+            dummy.quaternion.copy(tangentQuat);
+          } else if (alignWithTangent === "jeffery") {
             tangentQuat.setFromUnitVectors(upForward, s0.tangent);
             wobbleEuler.set(
-              0.45 * Math.sin(item.rotX),
+              0.38 * Math.sin(item.rotX),
               item.rotY,
-              0.42 * Math.cos(item.rotZ)
+              0.36 * Math.cos(item.rotZ)
             );
             wobbleQuat.setFromEuler(wobbleEuler);
             dummy.quaternion.copy(tangentQuat).multiply(wobbleQuat);
@@ -1590,10 +1788,22 @@ export function BloodStream3D({
         null,
         curveLut,
         lutLen,
-        2.35 * lumenScale,
+        2.45 * lumenScale,
         false,
         true,
-        true
+        "jeffery"
+      );
+      stepPool(
+        fgRbcData,
+        cfg.fgRbcCount,
+        fgRbcMesh,
+        null,
+        fgLut,
+        fgLutLen,
+        2.65 * lumenScale,
+        false,
+        false,
+        "jeffery"
       );
       stepPool(
         deepRbcData,
@@ -1602,10 +1812,10 @@ export function BloodStream3D({
         null,
         deepLut,
         deepLutLen,
-        3.0 * lumenScale,
+        3.15 * lumenScale,
         false,
         false,
-        true
+        "jeffery"
       );
       stepPool(
         wbcData,
@@ -1614,10 +1824,10 @@ export function BloodStream3D({
         wbcNucleusMesh,
         curveLut,
         lutLen,
-        2.45 * lumenScale,
+        2.48 * lumenScale,
         false,
         true,
-        false
+        "free"
       );
       stepPool(
         pltData,
@@ -1626,10 +1836,10 @@ export function BloodStream3D({
         null,
         curveLut,
         lutLen,
-        2.5 * lumenScale,
+        2.54 * lumenScale,
         true,
         true,
-        false
+        "free"
       );
       stepPool(
         molData,
@@ -1638,10 +1848,22 @@ export function BloodStream3D({
         null,
         curveLut,
         lutLen,
-        2.55 * lumenScale,
+        2.6 * lumenScale,
         false,
         true,
-        false
+        "free"
+      );
+      stepPool(
+        streakData,
+        cfg.streakCount,
+        streakMesh,
+        null,
+        curveLut,
+        lutLen,
+        2.5 * lumenScale,
+        false,
+        false,
+        "strict"
       );
 
       // Update plasma micro-particle bokeh positions
@@ -1649,8 +1871,8 @@ export function BloodStream3D({
       for (let i = 0; i < PLASMA_PARTICLE_COUNT; i++) {
         const pm = particleMeta[i];
         if (animate) {
-          pm.u +=
-            pm.speed * smoothSpeedMult * surgeFactor * cardiacPulse * dt;
+          const localPulse = evalTravelingPulse(pm.u, elapsedSimTime);
+          pm.u += pm.speed * smoothSpeedMult * surgeFactor * localPulse * dt;
           if (pm.u > 1) pm.u -= 1;
           pm.theta += pm.spiral * dt * smoothSpeedMult;
         }
@@ -1662,7 +1884,7 @@ export function BloodStream3D({
         const s1 = curveLut[idx1];
 
         posScratch.copy(s0.pos).lerp(s1.pos, frac);
-        const rWorld = pm.radiusFrac * 2.7 * lumenScale;
+        const rWorld = pm.radiusFrac * 2.75 * lumenScale;
         posScratch.addScaledVector(s0.normal, Math.cos(pm.theta) * rWorld);
         posScratch.addScaledVector(
           s0.binormal,
@@ -1833,6 +2055,7 @@ export function BloodStream3D({
       rbcGeom.dispose();
       deepRbcGeom.dispose();
       rbcMat.dispose();
+      fgRbcMat.dispose();
       deepRbcMat.dispose();
       wbcShellGeom.dispose();
       wbcShellMat.dispose();
@@ -1842,6 +2065,8 @@ export function BloodStream3D({
       pltMat.dispose();
       molGeom.dispose();
       molMat.dispose();
+      streakGeom.dispose();
+      streakMat.dispose();
       plasmaGeom.dispose();
       plasmaMat.dispose();
       for (const sm of streamMeshes) {
@@ -1858,7 +2083,7 @@ export function BloodStream3D({
       data-testid="blood-stream-3d"
       data-biological-state={biologicalState}
       aria-hidden="true"
-      className="no-print pointer-events-none absolute inset-0 overflow-hidden bg-[#090507]"
+      className="no-print pointer-events-none absolute inset-0 overflow-hidden bg-[#080305]"
     >
       <canvas
         key={webglReady ? "gl" : "2d"}
@@ -1869,17 +2094,17 @@ export function BloodStream3D({
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#090507]/70 via-[#090507]/10 to-transparent"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#080305]/86 via-[#080305]/28 to-transparent"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#090507] to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#080305] to-transparent"
       />
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
-          opacity: 0.025,
+          opacity: 0.024,
           backgroundImage: NOISE_GRAIN_DATA_URI,
         }}
       />
