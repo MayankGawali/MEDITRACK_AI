@@ -116,31 +116,35 @@ function BiomarkerTableRows({
         return (
           <tbody key={rowKey} className="print-atomic">
             <tr
-              className={`transition-colors hover:bg-[#FAFAFA] ${
+              className={`transition-colors ${
+                isCritical
+                  ? "border-l-[3px] border-l-[#E11D48] bg-[#260911]/60 hover:bg-[#310B16]/75"
+                  : "hover:bg-[#1B0F14]"
+              } ${
                 hasClinicalNotes
                   ? isExpanded
                     ? "border-b-0"
                     : isVeryLastRow
                     ? "border-b-0"
-                    : "border-b border-[#E5E5E5] print:border-b-0"
+                    : "border-b border-[#25161D] print:border-b-0"
                   : isVeryLastRow
                   ? "border-b-0"
-                  : "border-b border-[#E5E5E5]"
-              } ${isCritical ? "border-l-[3px] border-l-[#C8102E]" : ""}`}
+                  : "border-b border-[#25161D]"
+              }`}
             >
               <td className="px-4 py-3.5 align-top">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-[#0F172A]">
+                  <span className="font-medium text-[#F8F2F3]">
                     {reading.display_name}
                   </span>
                   {reading.loinc_code && (
-                    <span className="font-mono text-[11px] text-[#475569]">
+                    <span className="font-mono text-[11px] text-[#B5A0A8]">
                       {reading.loinc_code}
                     </span>
                   )}
                 </div>
                 {reading.raw_name !== reading.display_name && (
-                  <p className="mt-0.5 text-xs text-[#475569]">
+                  <p className="mt-0.5 text-xs text-[#B5A0A8]">
                     Reported as {reading.raw_name}
                   </p>
                 )}
@@ -149,7 +153,7 @@ function BiomarkerTableRows({
                     type="button"
                     onClick={() => onToggleRow(rowKey)}
                     aria-expanded={isExpanded}
-                    className="no-print mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#0F766E] transition hover:text-[#0D655E] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+                    className="no-print mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#FDA4AF] transition hover:text-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
                   >
                     {isExpanded ? (
                       <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -167,19 +171,19 @@ function BiomarkerTableRows({
               </td>
 
               {showPanelColumn && (
-                <td className="px-4 py-3.5 align-top text-xs text-[#475569]">
+                <td className="px-4 py-3.5 align-top text-xs text-[#C7B6BC]">
                   {getReadingPanel(reading)}
                 </td>
               )}
 
               <td className="whitespace-nowrap px-4 py-3.5 text-right align-top tabular-nums">
-                <span className="font-mono text-sm font-bold text-[#0F172A] tabular-nums">
+                <span className="font-mono text-sm font-bold text-[#F8F2F3] tabular-nums">
                   {formatNumericValue(reading.value)}
                 </span>{" "}
-                <span className="text-xs text-[#475569]">{reading.unit}</span>
+                <span className="text-xs text-[#C7B6BC]">{reading.unit}</span>
               </td>
 
-              <td className="whitespace-nowrap px-4 py-3.5 text-right align-top font-mono text-xs text-[#475569] tabular-nums">
+              <td className="whitespace-nowrap px-4 py-3.5 text-right align-top font-mono text-xs text-[#C7B6BC] tabular-nums">
                 {formatReferenceRange(
                   reading.ref_min,
                   reading.ref_max,
@@ -196,12 +200,12 @@ function BiomarkerTableRows({
                   <button
                     type="button"
                     onClick={() => onOpenTrend(reading.canonical_name)}
-                    className="rounded-xl px-2.5 py-1 text-xs font-semibold text-[#0F766E] transition-colors hover:bg-[#F0FDFA] hover:text-[#0D655E] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+                    className="rounded-lg px-2.5 py-1 text-xs font-semibold text-[#FDA4AF] transition-colors hover:bg-[#2A131B] hover:text-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
                   >
                     Trend
                   </button>
                 ) : (
-                  <span className="text-xs text-[#475569]">—</span>
+                  <span className="text-xs text-[#B5A0A8]">—</span>
                 )}
               </td>
             </tr>
@@ -210,20 +214,20 @@ function BiomarkerTableRows({
               <tr
                 className={`${
                   isExpanded ? "table-row" : "hidden print:table-row"
-                } border-b border-[#E5E5E5] bg-[#FAFAFA] ${
-                  isCritical ? "border-l-[3px] border-l-[#C8102E]" : ""
+                } border-b border-[#25161D] bg-[#170D11] ${
+                  isCritical ? "border-l-[3px] border-l-[#E11D48]" : ""
                 }`}
               >
                 <td colSpan={notesColSpan} className="px-4 pt-1 pb-4">
-                  <div className="space-y-2 border-l-2 border-[#E5E5E5] pl-3.5">
+                  <div className="space-y-2 border-l-2 border-[#442833] pl-3.5">
                     {reading.explanation && (
-                      <p className="text-sm leading-5 text-[#0F172A]">
+                      <p className="text-sm leading-5 text-[#F8F2F3]">
                         {reading.explanation}
                       </p>
                     )}
                     {reading.doctor_questions.length > 0 && (
-                      <div className="text-xs text-[#475569]">
-                        <span className="font-semibold text-[#0F172A]">
+                      <div className="text-xs text-[#C7B6BC]">
+                        <span className="font-semibold text-[#FDA4AF]">
                           Questions for Your Doctor:
                         </span>
                         <ul className="mt-1 list-disc space-y-1 pl-4">
@@ -443,11 +447,11 @@ export function ReportBreakdownTab({
         {errorMessage && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#F43F5E]/45 bg-[#330914] px-4 py-3 text-sm text-[#FECDD3]"
           >
             <div className="flex items-start gap-2.5">
               <AlertTriangle
-                className="mt-0.5 h-4 w-4 shrink-0"
+                className="mt-0.5 h-4 w-4 shrink-0 text-[#FB7185]"
                 aria-hidden="true"
               />
               <span>{errorMessage}</span>
@@ -455,24 +459,24 @@ export function ReportBreakdownTab({
             <button
               type="button"
               onClick={onRetryLoad}
-              className="rounded-xl border border-[#FECACA] bg-white px-3 py-1.5 text-xs font-semibold text-[#B91C1C] transition-all duration-150 ease-out hover:bg-[#FEF2F2] active:scale-[0.98]"
+              className="rounded-lg border border-[#F43F5E]/45 bg-[#1C070D] px-3 py-1.5 text-xs font-semibold text-[#FECDD3] transition-all duration-150 ease-out hover:bg-[#2B0A13] active:scale-[0.98]"
             >
               Retry
             </button>
           </div>
         )}
-        <div className="rounded-2xl border border-[#E5E5E5] bg-white p-12 text-center shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+        <div className="rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-12 text-center shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
           <FileText
-            className="mx-auto h-6 w-6 text-[#0F766E]"
+            className="mx-auto h-6 w-6 text-[#FB7185]"
             aria-hidden="true"
           />
-          <h1 className="font-display mt-3 text-lg font-semibold text-[#0F172A]">
+          <h1 className="font-display mt-3 text-lg font-semibold text-[#F8F2F3]">
             No reports yet
           </h1>
           <button
             type="button"
             onClick={onNavigateToUpload}
-            className="group mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-all duration-150 ease-out hover:bg-[#0D655E] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+            className="group mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[#C8102E] px-4 text-sm font-semibold text-white transition-all duration-150 ease-out hover:bg-[#DC2140] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
           >
             <span>Upload report</span>
             <ArrowRight
@@ -490,12 +494,12 @@ export function ReportBreakdownTab({
   const showPanelColumn = viewMode === "severity";
 
   return (
-    <section aria-labelledby="breakdown-heading" className="space-y-5">
-      <div className="no-print flex flex-col justify-between gap-3 border-b border-[#E5E5E5] pb-4 lg:flex-row lg:items-center">
+    <section aria-labelledby="breakdown-heading" className="space-y-6">
+      <div className="no-print flex flex-col justify-between gap-3 border-b border-[#2C1B22] pb-4 lg:flex-row lg:items-center">
         <div className="flex flex-wrap items-center gap-3">
           <label
             htmlFor="report-selector"
-            className="text-xs font-medium uppercase tracking-wider text-[#475569]"
+            className="text-xs font-medium text-[#CABAC0]"
           >
             Report
           </label>
@@ -509,7 +513,7 @@ export function ReportBreakdownTab({
               if (!Number.isNaN(id)) onSelectReport(id);
             }}
             disabled={isLoading || isDeleting || reports.length === 0}
-            className="h-9 w-full min-w-0 max-w-full rounded-lg border border-[#E5E5E5] bg-white px-3 text-sm text-[#0F172A] focus:border-[#0F766E] focus:outline-none sm:w-auto sm:max-w-sm"
+            className="h-9 w-full min-w-0 max-w-full rounded-lg border border-[#3B232D] bg-[#12090D] px-3 text-sm text-[#F8F2F3] focus:border-[#FB7185] focus:outline-none sm:w-auto sm:max-w-lg"
           >
             {reports.map((item) => (
               <option key={item.report_id} value={item.report_id}>
@@ -527,7 +531,7 @@ export function ReportBreakdownTab({
                 type="button"
                 onClick={handlePrintDoctorBrief}
                 disabled={isLoading}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 text-xs font-semibold text-white transition-all duration-150 ease-out hover:bg-[#0D655E] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#C8102E] px-3.5 text-xs font-semibold text-white transition-all duration-150 ease-out hover:bg-[#DC2140] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:opacity-50"
               >
                 <Printer className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Print / Save Doctor Brief</span>
@@ -536,7 +540,7 @@ export function ReportBreakdownTab({
                 type="button"
                 onClick={() => void handleExportFhir()}
                 disabled={isLoading || isExportingFhir}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E5E5E5] bg-white px-3 text-xs font-medium text-[#0F172A] transition-all duration-150 ease-out hover:bg-[#FAFAFA] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#3B232D] bg-[#12090D] px-3 text-xs font-medium text-[#F8F2F3] transition-all duration-150 ease-out hover:border-[#4F2D3A] hover:bg-[#1B0F14] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
@@ -551,7 +555,7 @@ export function ReportBreakdownTab({
               type="button"
               onClick={() => setConfirmDeleteId(activeReport.report_id)}
               disabled={isLoading || isDeleting}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-transparent px-3 text-xs font-medium text-[#475569] transition-all duration-150 ease-out hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#B91C1C] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-transparent px-3 text-xs font-medium text-[#CABAC0] transition-all duration-150 ease-out hover:border-[#F43F5E]/40 hover:bg-[#2F0A14] hover:text-[#FECDD3] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:opacity-50"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Delete Report</span>
@@ -567,7 +571,7 @@ export function ReportBreakdownTab({
                   onDeleteReport(activeReport.report_id);
                 }}
                 disabled={isDeleting}
-                className="h-9 rounded-xl bg-[#B91C1C] px-3 text-xs font-semibold text-white transition-all duration-150 ease-out hover:bg-[#991B1B] active:scale-[0.98] disabled:opacity-50"
+                className="h-9 rounded-lg bg-[#E11D48] px-3 text-xs font-semibold text-white transition-all duration-150 ease-out hover:bg-[#F43F5E] active:scale-[0.98] disabled:opacity-50"
               >
                 {isDeleting ? "Deleting..." : "Confirm Delete"}
               </button>
@@ -575,7 +579,7 @@ export function ReportBreakdownTab({
                 type="button"
                 onClick={() => setConfirmDeleteId(null)}
                 disabled={isDeleting}
-                className="h-9 rounded-xl border border-[#E5E5E5] bg-white px-3 text-xs font-medium text-[#0F172A] transition-all duration-150 ease-out hover:bg-[#FAFAFA] active:scale-[0.98]"
+                className="h-9 rounded-lg border border-[#3B232D] bg-[#12090D] px-3 text-xs font-medium text-[#F8F2F3] transition-all duration-150 ease-out hover:bg-[#1B0F14] active:scale-[0.98]"
               >
                 Cancel
               </button>
@@ -588,7 +592,7 @@ export function ReportBreakdownTab({
         <div
           role="status"
           aria-live="polite"
-          className="no-print animate-enter flex items-center justify-between gap-3 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-4 py-2.5 text-sm text-[#15803D]"
+          className="no-print animate-enter flex items-center justify-between gap-3 rounded-xl border border-[#10B981]/35 bg-[#082118] px-4 py-2.5 text-sm text-[#A7F3D0]"
         >
           <span>
             Report #{activeReport.report_id} analyzed and saved locally.
@@ -596,7 +600,7 @@ export function ReportBreakdownTab({
           <button
             type="button"
             onClick={onDismissUploadBanner}
-            className="rounded-lg px-2 py-1 text-xs font-semibold text-[#15803D] transition hover:underline active:scale-[0.98]"
+            className="rounded-lg px-2 py-1 text-xs font-semibold text-[#A7F3D0] transition hover:underline active:scale-[0.98]"
           >
             Dismiss
           </button>
@@ -606,11 +610,11 @@ export function ReportBreakdownTab({
       {(errorMessage || exportError) && (
         <div
           role="alert"
-          className="no-print flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]"
+          className="no-print flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#F43F5E]/45 bg-[#330914] px-4 py-3 text-sm text-[#FECDD3]"
         >
           <div className="flex items-start gap-2.5">
             <AlertTriangle
-              className="mt-0.5 h-4 w-4 shrink-0"
+              className="mt-0.5 h-4 w-4 shrink-0 text-[#FB7185]"
               aria-hidden="true"
             />
             <span>{errorMessage || exportError}</span>
@@ -619,7 +623,7 @@ export function ReportBreakdownTab({
             <button
               type="button"
               onClick={onRetryLoad}
-              className="rounded-xl border border-[#FECACA] bg-white px-3 py-1.5 text-xs font-semibold text-[#B91C1C] transition-all duration-150 ease-out hover:bg-[#FEF2F2] active:scale-[0.98]"
+              className="rounded-lg border border-[#F43F5E]/45 bg-[#1C070D] px-3 py-1.5 text-xs font-semibold text-[#FECDD3] transition-all duration-150 ease-out hover:bg-[#2B0A13] active:scale-[0.98]"
             >
               Retry
             </button>
@@ -632,7 +636,7 @@ export function ReportBreakdownTab({
           <h1 id="breakdown-heading" className="sr-only">
             Report Breakdown
           </h1>
-          <div className="rounded-2xl border border-[#E5E5E5] bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+          <div className="rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
             <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
               <div className="space-y-2.5">
                 <div className="skeleton-shimmer h-6 w-64 rounded" />
@@ -645,7 +649,7 @@ export function ReportBreakdownTab({
               </div>
             </div>
           </div>
-          <div className="space-y-3 rounded-2xl border border-[#E5E5E5] bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+          <div className="space-y-3 rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
             {[0, 1, 2, 3, 4].map((idx) => (
               <div
                 key={idx}
@@ -671,69 +675,71 @@ export function ReportBreakdownTab({
           <div
             key={`summary-${activeReport.report_id}`}
             style={staggerStyle(0)}
-            className="print-break-inside-avoid animate-enter rounded-2xl border border-[#E5E5E5] bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)]"
+            className="print-break-inside-avoid animate-enter rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
           >
             <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between print:flex-row print:items-center print:justify-between">
               <div>
                 <h1
                   id="breakdown-heading"
-                  className="font-display text-2xl font-bold tracking-tight text-[#0F172A]"
+                  className="font-display text-2xl font-bold tracking-tight text-[#F8F2F3]"
                 >
                   {activeReport.lab_name}
                 </h1>
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#475569] tabular-nums">
-                  <span>Report Date: {activeReport.report_date}</span>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#CABAC0] tabular-nums">
+                  <span className="whitespace-nowrap">
+                    Report Date: {activeReport.report_date}
+                  </span>
                   {activeReport.provider_used && (
-                    <span className="no-print">
-                      · Analyzed via{" "}
+                    <span className="no-print whitespace-nowrap">
+                      Analyzed via{" "}
                       {PROVIDER_LABELS[activeReport.provider_used] ??
                         activeReport.provider_used}
                     </span>
                   )}
                   {typeof uploadDurationSec === "number" && (
-                    <span className="no-print">
-                      · {uploadDurationSec.toFixed(1)}s
+                    <span className="no-print whitespace-nowrap font-mono text-[#B5A0A8]">
+                      {uploadDurationSec.toFixed(1)}s
                     </span>
                   )}
                   {activeReport.date_inferred && (
-                    <span className="inline-flex items-center rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-medium text-[#B45309]">
+                    <span className="inline-flex items-center rounded-md border border-[#CA8A04]/45 bg-[#2F2107] px-2 py-0.5 text-[11px] font-medium text-[#FEF08A]">
                       Inferred Date
                     </span>
                   )}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-start gap-4 sm:gap-6">
+              <div className="flex flex-wrap items-start gap-6 sm:divide-x sm:divide-[#2C1B22]">
                 <div
-                  className="animate-enter rounded-xl px-3 py-1.5 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:bg-[#FAFAFA] hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)]"
+                  className="animate-enter sm:pr-6"
                   style={staggerStyle(0)}
                 >
-                  <p className="text-xs text-[#475569]">Total</p>
-                  <p className="mt-1 font-mono text-2xl font-bold text-[#0F172A] tabular-nums">
+                  <p className="text-xs text-[#B5A0A8]">Total</p>
+                  <p className="mt-1 font-mono text-2xl font-bold text-[#F8F2F3] tabular-nums">
                     <AnimatedKpiValue value={activeReport.readings.length} />
                   </p>
                 </div>
                 <div
-                  className="animate-enter rounded-xl px-3 py-1.5 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:bg-[#FAFAFA] hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)]"
+                  className="animate-enter sm:px-6"
                   style={staggerStyle(1)}
                 >
-                  <p className="text-xs text-[#475569]">Normal</p>
-                  <p className="mt-1 font-mono text-2xl font-bold text-[#15803D] tabular-nums">
+                  <p className="text-xs text-[#B5A0A8]">Normal</p>
+                  <p className="mt-1 font-mono text-2xl font-bold text-[#34D399] tabular-nums">
                     <AnimatedKpiValue value={normalCount} />
                   </p>
                 </div>
                 <div
-                  className="animate-enter rounded-xl px-3 py-1.5 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:bg-[#FAFAFA] hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)]"
+                  className="animate-enter sm:pl-6"
                   style={staggerStyle(2)}
                 >
-                  <p className="text-xs text-[#475569]">Attention Needed</p>
+                  <p className="text-xs text-[#B5A0A8]">Attention Needed</p>
                   <p
                     className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
                       activeReport.critical_alerts.length > 0
-                        ? "text-[#C8102E]"
+                        ? "text-[#FB7185]"
                         : flaggedCount > 0
-                        ? "text-[#B45309]"
-                        : "text-[#0F172A]"
+                        ? "text-[#FBBF24]"
+                        : "text-[#F8F2F3]"
                     }`}
                   >
                     <AnimatedKpiValue value={flaggedCount} />
@@ -749,18 +755,18 @@ export function ReportBreakdownTab({
               style={staggerStyle(1)}
               role="alert"
               aria-live="polite"
-              className="print-break-inside-avoid animate-enter rounded-2xl border border-[#F8B4BE] bg-[#FEF2F2] p-4"
+              className="print-break-inside-avoid animate-enter rounded-2xl border border-[#E11D48]/50 bg-[#2E0913] p-4"
             >
               <div className="flex items-start gap-3">
                 <AlertTriangle
-                  className="mt-0.5 h-5 w-5 shrink-0 text-[#C8102E]"
+                  className="mt-0.5 h-5 w-5 shrink-0 text-[#FB7185]"
                   aria-hidden="true"
                 />
                 <div>
-                  <h2 className="text-sm font-semibold text-[#C8102E]">
+                  <h2 className="text-sm font-semibold text-[#FECDD3]">
                     Critical Biomarker Alert — Prompt Medical Evaluation Advised
                   </h2>
-                  <ul className="mt-1.5 list-disc space-y-1 pl-4 font-mono text-xs font-medium text-[#991B1B] tabular-nums">
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4 font-mono text-xs font-medium text-[#FDA4AF] tabular-nums">
                     {activeReport.critical_alerts.map((alertText, idx) => (
                       <li key={idx}>{alertText}</li>
                     ))}
@@ -776,12 +782,12 @@ export function ReportBreakdownTab({
                 key={`pattern-${activeReport.report_id}`}
                 style={staggerStyle(2)}
                 aria-label="Cross-Marker Pattern Summary"
-                className="print-break-inside-avoid animate-enter border-l-2 border-[#0F766E] py-1 pl-4"
+                className="print-break-inside-avoid animate-enter rounded-2xl border border-[#3B232D] bg-[#160B10] px-5 py-4"
               >
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
+                <h2 className="font-display text-sm font-semibold text-[#FDA4AF]">
                   Cross-Marker Pattern Summary
                 </h2>
-                <ul className="mt-2 list-disc space-y-1.5 pl-4 text-sm leading-5 text-[#0F172A]">
+                <ul className="mt-2 list-disc space-y-1.5 pl-4 text-sm leading-5 text-[#E8DCE0]">
                   {activeReport.clinical_summary.map((bullet, idx) => (
                     <li key={idx}>{bullet}</li>
                   ))}
@@ -792,9 +798,9 @@ export function ReportBreakdownTab({
           <div
             key={`table-${activeReport.report_id}`}
             style={staggerStyle(3)}
-            className="animate-enter overflow-hidden rounded-2xl border border-[#E5E5E5] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)] print:overflow-visible"
+            className="animate-enter overflow-hidden rounded-2xl border border-[#2C1B22] bg-[#130A0E] shadow-[0_8px_24px_rgba(0,0,0,0.4)] print:overflow-visible"
           >
-            <div className="no-print flex flex-col gap-3 border-b border-[#E5E5E5] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="no-print flex flex-col gap-3 border-b border-[#2C1B22] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
               <div className="flex flex-wrap items-center gap-2">
                 {(
                   [
@@ -811,10 +817,10 @@ export function ReportBreakdownTab({
                     type="button"
                     onClick={() => setStatusFilter(key)}
                     aria-pressed={effectiveStatusFilter === key}
-                    className={`h-9 rounded-xl px-3 text-xs font-medium transition-all duration-150 ease-out active:scale-[0.98] ${
+                    className={`h-9 rounded-lg px-3 text-xs font-medium transition-all duration-150 ease-out active:scale-[0.98] ${
                       effectiveStatusFilter === key
-                        ? "bg-[#0F766E] text-white"
-                        : "border border-[#E5E5E5] bg-white text-[#475569] hover:text-[#0F172A]"
+                        ? "border border-[#FB7185]/40 bg-[#C8102E] text-white"
+                        : "border border-[#3B232D] bg-[#1B0F14] text-[#CABAC0] hover:border-[#4F2D3A] hover:text-[#F8F2F3]"
                     }`}
                   >
                     {label}
@@ -825,7 +831,7 @@ export function ReportBreakdownTab({
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <div className="relative">
                   <Search
-                    className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#475569]"
+                    className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#B5A0A8]"
                     aria-hidden="true"
                   />
                   <input
@@ -835,14 +841,14 @@ export function ReportBreakdownTab({
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter biomarker, panel, LOINC..."
                     aria-label="Filter biomarker table"
-                    className="h-9 w-full rounded-lg border border-[#E5E5E5] bg-white pr-3 pl-8 text-xs text-[#0F172A] placeholder:text-[#475569] placeholder:opacity-100 focus:border-[#0F766E] focus:outline-none sm:w-64"
+                    className="h-9 w-full rounded-lg border border-[#3B232D] bg-[#1B0F14] pr-3 pl-8 text-xs text-[#F8F2F3] placeholder:text-[#B5A0A8] placeholder:opacity-100 focus:border-[#FB7185] focus:outline-none sm:w-64"
                   />
                 </div>
 
                 <div
                   role="group"
                   aria-label="Biomarker layout mode"
-                  className="inline-flex h-9 items-center rounded-lg border border-[#E5E5E5] bg-[#FAFAFA] p-0.5 text-xs"
+                  className="inline-flex h-9 items-center rounded-lg border border-[#3B232D] bg-[#0D0609] p-0.5 text-xs"
                 >
                   <button
                     type="button"
@@ -850,8 +856,8 @@ export function ReportBreakdownTab({
                     aria-pressed={viewMode === "severity"}
                     className={`h-7 rounded-md px-2.5 font-medium transition active:scale-[0.98] ${
                       viewMode === "severity"
-                        ? "bg-white text-[#0F172A] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
-                        : "text-[#475569] hover:text-[#0F172A]"
+                        ? "bg-[#241319] text-[#F8F2F3] shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
+                        : "text-[#C7B6BC] hover:text-[#F8F2F3]"
                     }`}
                   >
                     By Severity
@@ -862,8 +868,8 @@ export function ReportBreakdownTab({
                     aria-pressed={viewMode === "panel"}
                     className={`h-7 rounded-md px-2.5 font-medium transition active:scale-[0.98] ${
                       viewMode === "panel"
-                        ? "bg-white text-[#0F172A] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
-                        : "text-[#475569] hover:text-[#0F172A]"
+                        ? "bg-[#241319] text-[#F8F2F3] shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
+                        : "text-[#C7B6BC] hover:text-[#F8F2F3]"
                     }`}
                   >
                     Grouped by Organ Panel
@@ -873,7 +879,7 @@ export function ReportBreakdownTab({
             </div>
 
             {filteredReadings.length === 0 ? (
-              <div className="p-8 text-center text-sm text-[#475569]">
+              <div className="p-8 text-center text-sm text-[#C7B6BC]">
                 {searchQuery
                   ? `No biomarkers match "${searchQuery}".`
                   : "No biomarkers in this category."}
@@ -881,7 +887,7 @@ export function ReportBreakdownTab({
             ) : (
               <div className="overflow-x-auto print:overflow-visible">
                 <table className="min-w-full text-left text-sm [&_tbody:last-child_tr:last-child]:border-b-0">
-                  <thead className="border-b border-[#E5E5E5] bg-[#FAFAFA] text-xs font-medium uppercase tracking-wider text-[#475569]">
+                  <thead className="border-b border-[#2C1B22] bg-[#1B0F14] text-xs font-medium uppercase tracking-wider text-[#C7B6BC]">
                     <tr>
                       <th scope="col" className="px-4 py-3">
                         Biomarker
@@ -912,14 +918,14 @@ export function ReportBreakdownTab({
                     panelGroups.map(({ panel, items }, groupIdx) => (
                       <Fragment key={panel}>
                         <tbody>
-                          <tr className="border-b border-[#E5E5E5] bg-[#FAFAFA]">
+                          <tr className="border-b border-[#2C1B22] bg-[#180D11]">
                             <td
                               colSpan={4}
-                              className="px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#0F766E]"
+                              className="px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#FDA4AF]"
                             >
                               {panel} ({items.length})
                             </td>
-                            <td className="no-print bg-[#FAFAFA]" />
+                            <td className="no-print bg-[#180D11]" />
                           </tr>
                         </tbody>
                         <BiomarkerTableRows
@@ -951,9 +957,9 @@ export function ReportBreakdownTab({
             key={`disclaimer-${activeReport.report_id}`}
             style={staggerStyle(4)}
             role="note"
-            className="animate-enter rounded-2xl border border-[#E5E5E5] bg-white px-4 py-3 text-xs leading-5 text-[#475569] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+            className="animate-enter rounded-2xl border border-[#2C1B22] bg-[#130A0E] px-4 py-3 text-xs leading-5 text-[#C7B6BC]"
           >
-            <strong className="font-semibold text-[#0F172A]">
+            <strong className="font-semibold text-[#F8F2F3]">
               Educational Disclaimer:
             </strong>{" "}
             {activeReport.disclaimer}

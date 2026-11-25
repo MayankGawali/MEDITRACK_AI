@@ -31,13 +31,50 @@ interface ChartDatum extends TrendPoint {
 }
 
 const DOT_COLOR_MAP: Record<BiomarkerStatus, string> = {
-  CRITICAL: "#C8102E",
-  HIGH: "#C2410C",
-  LOW: "#1D4ED8",
-  BORDERLINE: "#B45309",
-  NORMAL: "#15803D",
-  UNKNOWN: "#475569",
+  CRITICAL: "#FB7185",
+  HIGH: "#FB923C",
+  LOW: "#60A5FA",
+  BORDERLINE: "#FACC15",
+  NORMAL: "#34D399",
+  UNKNOWN: "#CABAC0",
 };
+
+function computeNiceYAxis(
+  rawMin: number,
+  rawMax: number
+): { domain: [number, number]; ticks: number[] } {
+  const span = Math.max(rawMax - rawMin, Math.abs(rawMax) * 0.1, 0.5);
+  const pad = span * 0.12;
+  const paddedMin = rawMin >= 0 ? Math.max(0, rawMin - pad) : rawMin - pad;
+  const paddedMax = rawMax + pad;
+
+  const roughStep = Math.max((paddedMax - paddedMin) / 4, 1e-4);
+  const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const norm = roughStep / mag;
+  const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+  let step = niceNorm * mag;
+
+  let niceMin = Math.floor(paddedMin / step) * step;
+  if (rawMin >= 0 && niceMin < 0) niceMin = 0;
+  let niceMax = Math.ceil(paddedMax / step) * step;
+
+  while ((niceMax - niceMin) / step > 6.5) {
+    step *= 2;
+    niceMin = Math.floor(paddedMin / step) * step;
+    if (rawMin >= 0 && niceMin < 0) niceMin = 0;
+    niceMax = Math.ceil(paddedMax / step) * step;
+  }
+
+  const ticks: number[] = [];
+  for (let v = niceMin; v <= niceMax + step * 0.001; v += step) {
+    ticks.push(Number(v.toFixed(4)));
+  }
+
+  return {
+    domain: [Number(niceMin.toFixed(4)), Number(niceMax.toFixed(4))],
+    ticks,
+  };
+}
 
 function AnimatedMetricValue({ value }: { value: number }) {
   const animated = useCountUp(value, 600);
@@ -54,14 +91,14 @@ function StatusTrendDot({ cx, cy, payload }: CustomDotProps) {
   if (typeof cx !== "number" || typeof cy !== "number" || !payload) {
     return null;
   }
-  const fill = DOT_COLOR_MAP[payload.status] ?? "#0F766E";
+  const fill = DOT_COLOR_MAP[payload.status] ?? "#FB7185";
   return (
     <circle
       cx={cx}
       cy={cy}
       r={5}
       fill={fill}
-      stroke="#FFFFFF"
+      stroke="#130A0E"
       strokeWidth={2}
     />
   );
@@ -82,40 +119,40 @@ function TrendTooltip({ active, payload, unit }: CustomTooltipProps) {
   const hasLowerOnly = datum.ref_min !== null && datum.ref_max === null;
 
   return (
-    <div className="min-w-56 rounded-2xl border border-[#E5E5E5] bg-white p-3.5 text-xs shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+    <div className="min-w-56 rounded-2xl border border-[#442833] bg-[#180D11] p-3.5 text-xs shadow-[0_16px_40px_rgba(0,0,0,0.65)]">
       <div className="flex items-center justify-between gap-4">
-        <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
+        <span className="font-mono font-semibold text-[#F8F2F3] tabular-nums">
           {datum.report_date}
         </span>
         <StatusBadge status={datum.status} />
       </div>
-      <p className="mt-1 truncate text-[#475569]">{datum.lab_name}</p>
-      <div className="mt-2.5 space-y-1.5 border-t border-[#E5E5E5] pt-2">
+      <p className="mt-1 truncate text-[#C7B6BC]">{datum.lab_name}</p>
+      <div className="mt-2.5 space-y-1.5 border-t border-[#2C1B22] pt-2">
         <div className="flex items-center justify-between gap-3">
-          <span className="inline-flex items-center gap-1.5 text-[#475569]">
+          <span className="inline-flex items-center gap-1.5 text-[#C7B6BC]">
             <span
               className="inline-block h-2 w-2 rounded-full"
               style={{
-                backgroundColor: DOT_COLOR_MAP[datum.status] ?? "#0F766E",
+                backgroundColor: DOT_COLOR_MAP[datum.status] ?? "#FB7185",
               }}
             />
             Measured
           </span>
-          <span className="font-mono font-bold text-[#0F172A] tabular-nums">
+          <span className="font-mono font-bold text-[#F8F2F3] tabular-nums">
             {formatNumericValue(datum.value)} {unit}
           </span>
         </div>
         <div className="flex items-center justify-between gap-3">
-          <span className="inline-flex items-center gap-1.5 text-[#475569]">
-            <span className="inline-block h-2.5 w-2.5 rounded-xs border border-[#BBF7D0] bg-[#F0FDF4]" />
+          <span className="inline-flex items-center gap-1.5 text-[#C7B6BC]">
+            <span className="inline-block h-2.5 w-2.5 rounded-xs border border-[#16A34A]/55 bg-[#0A291A]" />
             Lab Reference Band
           </span>
-          <span className="font-mono font-medium text-[#0F172A] tabular-nums">
+          <span className="font-mono font-medium text-[#F8F2F3] tabular-nums">
             {formatReferenceRange(datum.ref_min, datum.ref_max, unit)}
           </span>
         </div>
         {(hasUpperOnly || hasLowerOnly) && (
-          <p className="text-[11px] text-[#475569]">
+          <p className="text-[11px] text-[#B5A0A8]">
             {hasUpperOnly
               ? "Single upper limit reported"
               : "Single lower limit reported"}
@@ -157,27 +194,27 @@ function FirstReportRangeGauge({
 
   const isBarReady = reducedMotion || barExpanded;
   const { value, ref_min, ref_max, status } = point;
-  const dotColor = DOT_COLOR_MAP[status] ?? "#0F766E";
+  const dotColor = DOT_COLOR_MAP[status] ?? "#FB7185";
 
   if (ref_min === null && ref_max === null) {
     return (
       <div
         style={staggerStyle(animationIndex)}
-        className="animate-enter rounded-2xl border border-[#E5E5E5] bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)]"
+        className="animate-enter rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-medium text-[#475569]">{displayName}</p>
-            <p className="mt-1 font-mono text-2xl font-bold text-[#0F172A] tabular-nums">
+            <p className="text-xs font-medium text-[#C7B6BC]">{displayName}</p>
+            <p className="mt-1 font-mono text-2xl font-bold text-[#F8F2F3] tabular-nums">
               {formatNumericValue(animatedValue)} {unit}
             </p>
-            <p className="mt-1 text-xs text-[#475569] tabular-nums">
+            <p className="mt-1 text-xs text-[#B5A0A8] tabular-nums">
               {point.report_date} · {point.lab_name}
             </p>
           </div>
           <StatusBadge status={status} />
         </div>
-        <p className="mt-4 border-t border-[#E5E5E5] pt-3.5 text-sm text-[#475569]">
+        <p className="mt-4 border-t border-[#2C1B22] pt-3.5 text-sm text-[#C7B6BC]">
           No printed reference bounds included on this report. Upload a
           follow-up report to plot longitudinal changes.
         </p>
@@ -247,20 +284,20 @@ function FirstReportRangeGauge({
   return (
     <div
       style={staggerStyle(animationIndex)}
-      className="animate-enter rounded-2xl border border-[#E5E5E5] bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)]"
+      className="animate-enter rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0F766E]">
+          <h2 className="font-display text-sm font-semibold text-[#F8F2F3]">
             First-Report Reference Position Gauge
-          </p>
-          <p className="mt-2 text-xs text-[#475569]">{displayName}</p>
-          <p className="mt-0.5 font-mono text-2xl font-bold text-[#0F172A] tabular-nums">
+          </h2>
+          <p className="mt-2 text-xs text-[#CABAC0]">{displayName}</p>
+          <p className="mt-0.5 font-mono text-2xl font-bold text-[#F8F2F3] tabular-nums">
             {formatNumericValue(animatedValue)} {unit}
           </p>
-          <p className="mt-1 text-xs text-[#475569] tabular-nums">
+          <p className="mt-1 text-xs text-[#B5A0A8] tabular-nums">
             {point.report_date} · {point.lab_name} · Ref:{" "}
-            <span className="font-mono text-[#0F172A]">
+            <span className="font-mono text-[#F8F2F3]">
               {formatReferenceRange(ref_min, ref_max, unit)}
             </span>
           </p>
@@ -269,9 +306,9 @@ function FirstReportRangeGauge({
       </div>
 
       <div className="mt-6">
-        <div className="relative h-4 w-full overflow-hidden rounded-md border border-[#E5E5E5] bg-[#FAFAFA]">
+        <div className="relative h-4 w-full overflow-hidden rounded-md border border-[#3B232D] bg-[#1C1015]">
           <div
-            className={`absolute inset-y-0 origin-left border-x border-[#86EFAC] bg-[#DCFCE7] ${
+            className={`absolute inset-y-0 origin-left border-x border-[#22C55E]/60 bg-[#0D3321] ${
               reducedMotion ? "" : "transition-transform duration-[800ms] ease-out"
             }`}
             style={{
@@ -282,20 +319,20 @@ function FirstReportRangeGauge({
           />
           <div
             aria-label={`Measured value ${formatNumericValue(value)} ${unit}`}
-            className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_1px_2px_rgba(0,0,0,0.16)]"
+            className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#130A0E] shadow-[0_1px_4px_rgba(0,0,0,0.65)]"
             style={{ left: `${markerPct}%`, backgroundColor: dotColor }}
           />
         </div>
 
-        <div className="mt-2 flex items-center justify-between font-mono text-[11px] text-[#475569] tabular-nums">
+        <div className="mt-2 flex items-center justify-between font-mono text-[11px] text-[#B5A0A8] tabular-nums">
           <span>{formatNumericValue(domainMin)}</span>
           {ref_min !== null && (
-            <span className="font-medium text-[#15803D]">
+            <span className="font-medium text-[#34D399]">
               Min {formatNumericValue(ref_min)}
             </span>
           )}
           {ref_max !== null && (
-            <span className="font-medium text-[#15803D]">
+            <span className="font-medium text-[#34D399]">
               Max {formatNumericValue(ref_max)}
             </span>
           )}
@@ -303,9 +340,9 @@ function FirstReportRangeGauge({
         </div>
       </div>
 
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E5E5] pt-3.5 text-xs">
-        <span className="font-medium text-[#0F172A]">{callout}</span>
-        <span className="text-[#475569]">
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#2C1B22] pt-3.5 text-xs">
+        <span className="font-medium text-[#F8F2F3]">{callout}</span>
+        <span className="text-[#B5A0A8]">
           Upload a follow-up report to view longitudinal trend charts.
         </span>
       </div>
@@ -363,12 +400,13 @@ export function TrendTrackerTab({
     };
   }, [selectedBiomarker, refreshVersion]);
 
-  const { chartData, yDomain } = useMemo(() => {
+  const { chartData, yDomain, yTicks } = useMemo(() => {
     const points = trend?.points ?? [];
     if (points.length === 0) {
       return {
         chartData: [] as ChartDatum[],
         yDomain: [0, 100] as [number, number],
+        yTicks: [0, 25, 50, 75, 100],
       };
     }
 
@@ -395,17 +433,12 @@ export function TrendTrackerTab({
       return { ...p, ref_range };
     });
 
-    const span = Math.max(rawMax - rawMin, Math.abs(rawMax) * 0.1, 1);
-    const pad = span * 0.12;
-    const minDomain = rawMin >= 0 ? Math.max(0, rawMin - pad) : rawMin - pad;
-    const maxDomain = rawMax + pad;
+    const nice = computeNiceYAxis(rawMin, rawMax);
 
     return {
       chartData: mapped,
-      yDomain: [Number(minDomain.toFixed(2)), Number(maxDomain.toFixed(2))] as [
-        number,
-        number,
-      ],
+      yDomain: nice.domain,
+      yTicks: nice.ticks,
     };
   }, [trend]);
 
@@ -414,16 +447,16 @@ export function TrendTrackerTab({
       ?.label ?? selectedBiomarker;
 
   return (
-    <section aria-labelledby="trend-heading" className="space-y-5">
-      <div className="flex flex-col justify-between gap-4 border-b border-[#E5E5E5] pb-4 sm:flex-row sm:items-center">
+    <section aria-labelledby="trend-heading" className="space-y-6">
+      <div className="flex flex-col justify-between gap-4 border-b border-[#2C1B22] pb-4 sm:flex-row sm:items-center">
         <div>
           <h1
             id="trend-heading"
-            className="font-display text-2xl font-bold tracking-tight text-[#0F172A]"
+            className="font-display text-2xl font-bold tracking-tight text-[#F8F2F3]"
           >
             Biomarker Trends
           </h1>
-          <p className="mt-0.5 text-xs text-[#475569]">
+          <p className="mt-1 text-xs text-[#C7B6BC]">
             Per-reading lab intervals preserved after deterministic unit
             normalization.
           </p>
@@ -432,7 +465,7 @@ export function TrendTrackerTab({
         <div className="no-print flex items-center gap-3">
           <label
             htmlFor="trend-biomarker-select"
-            className="text-xs font-medium uppercase tracking-wider text-[#475569]"
+            className="text-xs font-medium text-[#CABAC0]"
           >
             Biomarker
           </label>
@@ -440,7 +473,7 @@ export function TrendTrackerTab({
             id="trend-biomarker-select"
             value={selectedBiomarker}
             onChange={(e) => onSelectBiomarker(e.target.value)}
-            className="h-9 rounded-lg border border-[#E5E5E5] bg-white px-3 text-sm text-[#0F172A] focus:border-[#0F766E] focus:outline-none"
+            className="h-9 rounded-lg border border-[#3B232D] bg-[#12090D] px-3 text-sm text-[#F8F2F3] focus:border-[#FB7185] focus:outline-none"
           >
             {TREND_BIOMARKERS.map((option) => (
               <option key={option.canonical_name} value={option.canonical_name}>
@@ -454,10 +487,10 @@ export function TrendTrackerTab({
       {errorMessage && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]"
+          className="flex items-start gap-2.5 rounded-lg border border-[#F43F5E]/45 bg-[#330914] px-4 py-3 text-sm text-[#FECDD3]"
         >
           <AlertTriangle
-            className="mt-0.5 h-4 w-4 shrink-0"
+            className="mt-0.5 h-4 w-4 shrink-0 text-[#FB7185]"
             aria-hidden="true"
           />
           <span>{errorMessage}</span>
@@ -465,7 +498,7 @@ export function TrendTrackerTab({
       )}
 
       {isLoading && (
-        <div className="space-y-4 rounded-2xl border border-[#E5E5E5] bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+        <div className="space-y-4 rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
           <div className="space-y-2">
             <div className="skeleton-shimmer h-3.5 w-32 rounded" />
             <div className="skeleton-shimmer h-7 w-44 rounded" />
@@ -478,13 +511,13 @@ export function TrendTrackerTab({
         <div
           key={`empty-${selectedBiomarker}`}
           style={staggerStyle(0)}
-          className="animate-enter rounded-2xl border border-[#E5E5E5] bg-white p-12 text-center shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+          className="animate-enter rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-12 text-center shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
         >
           <BarChart3
-            className="mx-auto h-6 w-6 text-[#0F766E]"
+            className="mx-auto h-6 w-6 text-[#FB7185]"
             aria-hidden="true"
           />
-          <p className="mt-3 text-sm font-medium text-[#0F172A]">
+          <p className="mt-3 text-sm font-medium text-[#F8F2F3]">
             No readings yet for {trend.display_name || selectedLabel}
           </p>
         </div>
@@ -504,67 +537,74 @@ export function TrendTrackerTab({
             <div
               key={`chart-${selectedBiomarker}`}
               style={staggerStyle(0)}
-              className="animate-enter rounded-2xl border border-[#E5E5E5] bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)]"
+              className="animate-enter rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
             >
               <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-xs font-medium text-[#475569]">
+                  <h2 className="text-xs font-medium text-[#C7B6BC]">
                     {trend.display_name}
                   </h2>
-                  <p className="mt-0.5 font-mono text-2xl font-bold text-[#0F172A] tabular-nums">
+                  <p className="mt-0.5 font-mono text-2xl font-bold text-[#F8F2F3] tabular-nums">
                     <AnimatedMetricValue
                       value={chartData[chartData.length - 1].value}
                     />{" "}
                     {trend.unit}
                   </p>
-                  <p className="mt-0.5 text-xs text-[#475569] tabular-nums">
+                  <p className="mt-0.5 text-xs text-[#B5A0A8] tabular-nums">
                     Canonical unit {trend.unit || "N/A"} · {chartData.length}{" "}
                     readings
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-4 text-xs text-[#475569]">
+                <div className="flex flex-wrap items-center gap-4 text-xs text-[#C7B6BC]">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="inline-block h-0.5 w-4 bg-[#0F766E]" />
+                    <span className="inline-block h-0.5 w-4 bg-[#FB7185]" />
                     Measured
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="inline-block h-2.5 w-2.5 rounded-xs border border-[#BBF7D0] bg-[#F0FDF4]" />
+                    <span className="inline-block h-2.5 w-2.5 rounded-xs border border-[#16A34A]/55 bg-[#0A291A]" />
                     Lab Reference Band
                   </span>
                 </div>
               </div>
 
               <div className="h-80 w-full min-w-0">
-                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={280}>
+                <ResponsiveContainer
+                  width="100%"
+                  height="100%"
+                  minWidth={0}
+                  minHeight={280}
+                >
                   <ComposedChart
                     data={chartData}
                     margin={{ top: 12, right: 28, bottom: 8, left: 8 }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E5E5E5" />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#2B1921" />
                     <XAxis
                       dataKey="report_date"
-                      tick={{ fontSize: 12, fill: "#475569" }}
-                      axisLine={{ stroke: "#E5E5E5" }}
-                      tickLine={{ stroke: "#E5E5E5" }}
+                      tick={{ fontSize: 12, fill: "#C7B6BC" }}
+                      axisLine={{ stroke: "#38222B" }}
+                      tickLine={{ stroke: "#38222B" }}
                       tickMargin={8}
                     />
                     <YAxis
                       domain={yDomain}
-                      tick={{ fontSize: 12, fill: "#475569" }}
-                      axisLine={{ stroke: "#E5E5E5" }}
-                      tickLine={{ stroke: "#E5E5E5" }}
+                      ticks={yTicks}
+                      tickFormatter={(val: number) => formatNumericValue(val)}
+                      tick={{ fontSize: 12, fill: "#CABAC0" }}
+                      axisLine={{ stroke: "#38222B" }}
+                      tickLine={{ stroke: "#38222B" }}
                       width={72}
                     />
                     <Tooltip content={<TrendTooltip unit={trend.unit} />} />
                     <Area
                       type="monotone"
                       dataKey="ref_range"
-                      stroke="#15803D"
-                      strokeOpacity={0.35}
+                      stroke="#4ADE80"
+                      strokeOpacity={0.42}
                       strokeDasharray="4 4"
-                      fill="#15803D"
-                      fillOpacity={0.09}
+                      fill="#22C55E"
+                      fillOpacity={0.12}
                       name="Lab Reference Band"
                       connectNulls={false}
                       isAnimationActive={false}
@@ -572,10 +612,10 @@ export function TrendTrackerTab({
                     <Line
                       type="monotone"
                       dataKey="value"
-                      stroke="#0F766E"
-                      strokeWidth={2.25}
+                      stroke="#FB7185"
+                      strokeWidth={2.5}
                       dot={<StatusTrendDot />}
-                      activeDot={{ r: 6, strokeWidth: 2, stroke: "#0F766E" }}
+                      activeDot={{ r: 6, strokeWidth: 2, stroke: "#FB7185" }}
                       name={trend.display_name}
                       isAnimationActive={false}
                     />
@@ -588,11 +628,11 @@ export function TrendTrackerTab({
           <div
             key={`history-${selectedBiomarker}`}
             style={staggerStyle(1)}
-            className="animate-enter overflow-hidden rounded-2xl border border-[#E5E5E5] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)] print:overflow-visible"
+            className="animate-enter overflow-hidden rounded-2xl border border-[#2C1B22] bg-[#130A0E] shadow-[0_8px_24px_rgba(0,0,0,0.4)] print:overflow-visible"
           >
             <div className="overflow-x-auto print:overflow-visible">
               <table className="min-w-full text-left text-sm">
-                <thead className="border-b border-[#E5E5E5] bg-[#FAFAFA] text-xs font-medium uppercase tracking-wider text-[#475569]">
+                <thead className="border-b border-[#2C1B22] bg-[#1B0F14] text-xs font-medium uppercase tracking-wider text-[#C7B6BC]">
                   <tr>
                     <th scope="col" className="px-4 py-3">
                       Report Date
@@ -623,18 +663,18 @@ export function TrendTrackerTab({
                   {chartData.map((point) => (
                     <tr
                       key={`${point.report_id}-${point.report_date}`}
-                      className="border-b border-[#E5E5E5] transition-colors last:border-b-0 hover:bg-[#FAFAFA]"
+                      className="border-b border-[#25161D] transition-colors last:border-b-0 hover:bg-[#1B0F14]"
                     >
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-[#0F172A] tabular-nums">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-[#F8F2F3] tabular-nums">
                         {point.report_date}
                       </td>
-                      <td className="px-4 py-3 text-[#475569]">
+                      <td className="px-4 py-3 text-[#C7B6BC]">
                         {point.lab_name}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-[#0F172A] tabular-nums">
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-[#F8F2F3] tabular-nums">
                         {formatNumericValue(point.value)} {trend.unit}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-[#475569] tabular-nums">
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-[#C7B6BC] tabular-nums">
                         {formatReferenceRange(
                           point.ref_min,
                           point.ref_max,
@@ -649,7 +689,7 @@ export function TrendTrackerTab({
                           <button
                             type="button"
                             onClick={() => onOpenReport(point.report_id)}
-                            className="no-print rounded-xl px-2.5 py-1 text-xs font-semibold text-[#0F766E] transition-colors hover:bg-[#F0FDFA] hover:text-[#0D655E] active:scale-[0.98]"
+                            className="no-print rounded-lg px-2.5 py-1 text-xs font-semibold text-[#FDA4AF] transition-colors hover:bg-[#2A131B] hover:text-white active:scale-[0.98]"
                           >
                             View Report
                           </button>
@@ -668,9 +708,9 @@ export function TrendTrackerTab({
         key={`disclaimer-${selectedBiomarker}`}
         style={staggerStyle(2)}
         role="note"
-        className="animate-enter rounded-2xl border border-[#E5E5E5] bg-white px-4 py-3 text-xs leading-5 text-[#475569] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+        className="animate-enter rounded-2xl border border-[#2C1B22] bg-[#130A0E] px-4 py-3 text-xs leading-5 text-[#C7B6BC]"
       >
-        <strong className="font-semibold text-[#0F172A]">
+        <strong className="font-semibold text-[#F8F2F3]">
           Educational Disclaimer:
         </strong>{" "}
         Longitudinal charts visualize normalized laboratory trends for personal

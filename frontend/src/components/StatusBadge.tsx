@@ -9,27 +9,27 @@ interface StatusConfig {
 
 const STATUS_STYLES: Record<BiomarkerStatus, StatusConfig> = {
   CRITICAL: {
-    badge: "bg-[#FEF2F2] text-[#C8102E] border-[#F8B4BE] font-semibold",
-    dot: "bg-[#C8102E]",
+    badge: "bg-[#3A0914] text-[#FECDD3] border-[#E11D48]/55 font-semibold",
+    dot: "bg-[#FB7185]",
   },
   HIGH: {
-    badge: "bg-[#FFF7ED] text-[#C2410C] border-[#FED7AA] font-semibold",
-    dot: "bg-[#C2410C]",
+    badge: "bg-[#351809] text-[#FED7AA] border-[#EA580C]/45 font-semibold",
+    dot: "bg-[#FB923C]",
   },
   LOW: {
-    badge: "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE] font-semibold",
-    dot: "bg-[#1D4ED8]",
+    badge: "bg-[#0F1E3A] text-[#BFDBFE] border-[#2563EB]/45 font-semibold",
+    dot: "bg-[#60A5FA]",
   },
   BORDERLINE: {
-    badge: "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A] font-semibold",
-    dot: "bg-[#B45309]",
+    badge: "bg-[#2F2107] text-[#FEF08A] border-[#CA8A04]/45 font-semibold",
+    dot: "bg-[#FACC15]",
   },
   NORMAL: {
-    badge: "bg-[#F0FDF4] text-[#15803D] border-[#BBF7D0] font-medium",
+    badge: "bg-[#0A291A] text-[#BBF7D0] border-[#16A34A]/45 font-medium",
     dot: null,
   },
   UNKNOWN: {
-    badge: "bg-[#FAFAFA] text-[#475569] border-[#E5E5E5] font-medium",
+    badge: "bg-[#1E1216] text-[#C7B6BC] border-[#3C2730] font-medium",
     dot: null,
   },
 };
