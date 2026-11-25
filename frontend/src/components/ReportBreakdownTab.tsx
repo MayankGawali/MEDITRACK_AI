@@ -14,6 +14,13 @@ import {
   formatReferenceRange,
 } from "./StatusBadge";
 
+const PROVIDER_LABELS: Record<string, string> = {
+  groq: "Groq",
+  gemini: "Gemini",
+  openrouter: "OpenRouter",
+  mock: "Offline Mock",
+};
+
 const TREND_SUPPORTED_SET = new Set(
   TREND_BIOMARKERS.map((item) => item.canonical_name)
 );
@@ -265,6 +272,13 @@ export function ReportBreakdownTab({
                   {activeReport.date_inferred && (
                     <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900">
                       Inferred Date
+                    </span>
+                  )}
+                  {activeReport.provider_used && (
+                    <span className="inline-flex items-center rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-xs font-medium text-teal-800">
+                      Analyzed via{" "}
+                      {PROVIDER_LABELS[activeReport.provider_used] ??
+                        activeReport.provider_used}
                     </span>
                   )}
                 </div>

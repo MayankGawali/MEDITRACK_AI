@@ -87,6 +87,10 @@ async function uploadFixture(page, filename, expectedDate, expectedLab, options 
       `Expected Inferred Date badge for ${filename}`
     );
   }
+  assert.ok(
+    bodyText.includes("Analyzed via "),
+    `Expected provider badge for ${filename}`
+  );
 }
 
 async function main() {

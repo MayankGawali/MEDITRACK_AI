@@ -3,15 +3,18 @@ from __future__ import annotations
 import json
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
 from ai_extractor import (
     MAX_FILE_SIZE_BYTES,
+    AllProvidersFailedError,
     ExtractionInputError,
     ExtractionProviderError,
+    llm_health_status,
     process_uploaded_report,
 )
 from clinical_engine import FLAGGED_STATUSES, get_canonical_unit, get_display_name
@@ -41,6 +44,7 @@ class ReportDetailOut(BaseModel):
     report_date: str
     date_inferred: bool
     lab_name: str
+    provider_used: str | None = None
     disclaimer: str
     critical_alerts: list[str]
     readings: list[ReadingOut]
@@ -102,6 +106,18 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(AllProvidersFailedError)
+async def handle_all_providers_failed(_request: Request, exc: AllProvidersFailedError) -> JSONResponse:
+    """Return exact JSON error contract when all 3 sequential LLM providers fail."""
+    return JSONResponse(
+        status_code=503,
+        content={
+            "error": exc.error,
+            "providers_tried": exc.providers_tried,
+        },
+    )
+
+
 def _serialize_report_detail(report: Report) -> ReportDetailOut:
     """Serialize an ORM Report and its readings to the strict API contract."""
     critical_alerts = json.loads(report.critical_alerts or "[]")
@@ -125,6 +141,7 @@ def _serialize_report_detail(report: Report) -> ReportDetailOut:
         report_date=report.report_date,
         date_inferred=report.date_inferred,
         lab_name=report.lab_name,
+        provider_used=report.provider_used,
         disclaimer=report.disclaimer,
         critical_alerts=critical_alerts,
         readings=readings_out,
@@ -135,6 +152,12 @@ def _serialize_report_detail(report: Report) -> ReportDetailOut:
 def health_check() -> dict[str, str]:
     """Liveness check endpoint."""
     return {"status": "ok"}
+
+
+@app.get("/api/llm-health")
+def get_llm_health() -> dict[str, bool]:
+    """Return boolean availability per configured LLM provider (never returning API keys)."""
+    return llm_health_status()
 
 
 async def _read_upload_bounded(file: UploadFile) -> bytes:
@@ -178,6 +201,8 @@ async def upload_report(
         )
     except ExtractionInputError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except AllProvidersFailedError:
+        raise
     except ExtractionProviderError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -186,6 +211,7 @@ async def upload_report(
         report_date=processed.report_date,
         date_inferred=processed.date_inferred,
         lab_name=processed.lab_name,
+        provider_used=processed.provider_used,
         disclaimer=processed.disclaimer,
         critical_alerts=json.dumps(processed.critical_alerts),
     )

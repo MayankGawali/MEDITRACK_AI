@@ -52,14 +52,18 @@ Edit `backend/.env`:
   ```
   Digital PDFs still run `PyMuPDF` extraction, line-level + regex PII scrubbing, Indian date parsing, and Python deterministic clinical range math. Scanned images/PDFs still execute the 15% top-header crop via `PyMuPDF` and return deterministic fixture readings.
 
-- **Live Cloud AI Mode (`gemini-3.8-flash` + `gemini-3.5-flash-lite`):**
+- **Live Cloud AI Mode (`Groq -> Gemini -> OpenRouter` Sequential Fallback via OpenAI-Compatible Client):**
   ```env
-  GEMINI_API_KEY=your_real_gemini_api_key
+  GROQ_API_KEY=your_groq_key_here
+  GEMINI_API_KEY=your_gemini_key_here
+  OPENROUTER_API_KEY=your_openrouter_key_here
   MOCK_AI=false
   ```
-  - `gemini-3.8-flash` extracts raw biomarker values, units, and printed reference intervals using a strict Pydantic `response_schema` (without `status`).
-  - `gemini-3.5-flash-lite` generates plain-language educational explanations and 2 doctor questions **only** for readings flagged as `CRITICAL`, `HIGH`, `LOW`, or `BORDERLINE`.
-  - Bounded exponential backoff with jitter retries HTTP `429` responses up to 3 times (respecting `Retry-After` if present).
+  Optional model overrides (`GROQ_MODEL`, `GEMINI_MODEL`, `OPENROUTER_MODEL`) default to `qwen/qwen3.8-27b` (Groq), `gemini-flash-lite-latest` (Gemini OpenAI-compatible endpoint), and `nvidia/nemotron-3.5-super-vl:free` (OpenRouter).
+  - Extraction and optional plain-language explanations use the exact same `openai.OpenAI` chat completions payload sequentially across `groq -> gemini -> openrouter` with a strict `30s` timeout and zero sleeping (`429`, `503`, `500`, timeouts, auth errors, or empty JSON log `[provider] failed: [error]` and advance immediately).
+  - Successful uploads return `provider_used` (`"groq"`, `"gemini"`, `"openrouter"`, or `"mock"`) and display an `"Analyzed via ..."` badge in Report Breakdown.
+  - If all 3 providers fail, `POST /api/reports/upload` returns HTTP `503` with `{"error": "All 3 LLMs busy, try again in 1 min", "providers_tried": ["groq", "gemini", "openrouter"]}`.
+  - Plain-language explanations are requested **only** for readings flagged as `CRITICAL`, `HIGH`, `LOW`, or `BORDERLINE` after deterministic Python clinical range evaluation.
 
 ---
 
@@ -70,7 +74,8 @@ Base URL: `http://localhost:8000`
 | Method | Path | Description |
 | :--- | :--- | :--- |
 | `GET` | `/health` | Liveness check (`{"status": "ok"}`). |
-| `POST` | `/api/reports/upload` | Multipart upload (`file`, `consent` boolean form field). Rejects `consent=false` with HTTP `400`, unsupported/spoofed file types with `400`, and `>10 MB` files with `413`. Returns `{ report_id, report_date, date_inferred, lab_name, disclaimer, critical_alerts, readings }`. |
+| `GET` | `/api/llm-health` | Returns boolean API key availability (`{"groq", "gemini", "openrouter", "mock_ai"}`) without ever returning key values. |
+| `POST` | `/api/reports/upload` | Multipart upload (`file`, `consent` boolean form field). Rejects `consent=false` with HTTP `400`, unsupported/spoofed file types with `400`, and `>10 MB` files with `413`. Returns `{ report_id, report_date, date_inferred, lab_name, provider_used, disclaimer, critical_alerts, readings }`. |
 | `GET` | `/api/reports` | Lists stored reports ordered newest-first with `{ report_id, report_date, lab_name, flagged_count, critical_count }`. |
 | `GET` | `/api/reports/{report_id}` | Returns full report detail matching the upload response schema (HTTP `404` if missing). |
 | `DELETE` | `/api/reports/{report_id}` | Deletes a stored report and cascade-removes its biomarker readings (`{"deleted": true, "report_id": <id>}`, HTTP `404` if missing). |
@@ -96,10 +101,10 @@ Generates in `backend/tests/fixtures/`:
 
 ### Test & Build Gates
 
-- **Backend `pytest`:** **83 passed** across:
+- **Backend `pytest`:** **84 passed** across:
   - `backend/tests/test_clinical_engine.py` (67 tests: 61 parametrized Indian/international aliases covering 25 canonical biomarkers, registry completeness check, unit conversions across CBC/LFT/KFT/lipid/thyroid panels, critical post-conversion priority, `UNKNOWN` handling, single-sided bounds, 5% borderline edges)
-  - `backend/tests/test_ai_extractor.py` (10 tests: line + inline + regex PII redaction preserving dates, Indian dates & fallbacks, native 15% header crop, `429`/`503` retry/backoff, mocked Gemini extraction/explanation gating, partial explanation fallback, auth error classification, spoofed magic-byte rejection, Indian formatting quirks `< 200`, `> 40`, `4,000 - 11,000`, `10.6 L`, `Nil`/`Borderline`, multi-page PDFs)
-  - `backend/tests/test_api.py` (5 tests: consent/validation/CORS, `MOCK_AI` digital PDF & `.jpg` contracts, multi-date longitudinal per-reading trend ranges & `UNKNOWN`-unit exclusion, immediate upload file cleanup, and `DELETE /api/reports/{report_id}` cascade deletion)
+  - `backend/tests/test_ai_extractor.py` (10 tests: line + inline + regex PII redaction preserving dates, Indian dates & fallbacks, native 15% header crop, sequential `groq -> gemini -> openrouter` fallback on `429`/`503`/`500`/timeout/empty JSON, all-3-failed `AllProvidersFailedError` contract, explanation fallback & log secret sanitization, spoofed magic-byte rejection, Indian formatting quirks `< 200`, `> 40`, `4,000 - 11,000`, `10.6 L`, `Nil`/`Borderline`, multi-page PDFs)
+  - `backend/tests/test_api.py` (6 tests: consent/validation/CORS, `MOCK_AI` digital PDF & `.jpg` contracts, multi-date longitudinal per-reading trend ranges & `UNKNOWN`-unit exclusion, immediate upload file cleanup, `DELETE /api/reports/{report_id}` cascade deletion, and `GET /api/llm-health` + HTTP `503` all-providers-failed response)
   - `backend/tests/test_fixtures_pipeline.py` (1 end-to-end integration test across all 4 synthetic fixtures)
   ```bash
   cd backend && .venv/bin/pytest -v

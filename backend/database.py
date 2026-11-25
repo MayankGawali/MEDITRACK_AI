@@ -4,7 +4,7 @@ import os
 from collections.abc import Generator
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -49,10 +49,17 @@ class Base(DeclarativeBase):
 
 
 def init_db(target_engine=None) -> None:
-    """Create all database tables if they do not exist."""
+    """Create all database tables and apply idempotent SQLite column migrations."""
     import models  # noqa: F401
 
-    Base.metadata.create_all(bind=target_engine or engine)
+    resolved_engine = target_engine or engine
+    Base.metadata.create_all(bind=resolved_engine)
+
+    if str(resolved_engine.url).startswith("sqlite"):
+        with resolved_engine.begin() as conn:
+            cols = {row[1] for row in conn.execute(text("PRAGMA table_info(reports)")).fetchall()}
+            if cols and "provider_used" not in cols:
+                conn.execute(text("ALTER TABLE reports ADD COLUMN provider_used VARCHAR(32)"))
 
 
 def get_db() -> Generator[Session, None, None]:

@@ -20,6 +20,7 @@ class Report(Base):
     lab_name = Column(String, nullable=False, default="Unknown Lab")
     disclaimer = Column(Text, nullable=False)
     critical_alerts = Column(Text, nullable=False, default="[]")
+    provider_used = Column(String(32), nullable=True)
     created_at = Column(
         DateTime(timezone=True),
         nullable=False,

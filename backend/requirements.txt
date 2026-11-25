@@ -6,5 +6,6 @@ sqlalchemy
 pydantic
 pymupdf
 google-genai
+openai
 pytest
 httpx

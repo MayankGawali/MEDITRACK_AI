@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 from types import SimpleNamespace
 
@@ -89,99 +90,45 @@ def test_crop_image_header_removes_top_15_percent() -> None:
     assert (r, g, b) == (255, 255, 255)
 
 
-def test_429_retry_respects_retry_after_and_max_retries() -> None:
-    class FakeRateLimitError(Exception):
-        def __init__(self, headers=None):
-            super().__init__("429 RESOURCE_EXHAUSTED")
-            self.status_code = 429
-            self.headers = headers or {}
-
-    sleeps: list[float] = []
-    attempts = 0
-
-    def flaky_call():
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            raise FakeRateLimitError({"Retry-After": "2"})
-        if attempts == 2:
-            raise FakeRateLimitError()
-        return "ok"
-
-    result = ai_extractor.call_with_429_retry(
-        flaky_call,
-        max_retries=3,
-        base_delay=1.0,
-        jitter_max=0.0,
-        sleep_fn=sleeps.append,
-    )
-    assert result == "ok"
-    assert attempts == 3
-    assert sleeps == [2.0, 2.0]
-
-    # Exhausting max_retries=3 stops after 4 total attempts.
-    fail_sleeps: list[float] = []
-    fail_attempts = 0
-
-    def always_429():
-        nonlocal fail_attempts
-        fail_attempts += 1
-        raise FakeRateLimitError()
-
-    with pytest.raises(FakeRateLimitError):
-        ai_extractor.call_with_429_retry(
-            always_429,
-            max_retries=3,
-            base_delay=1.0,
-            jitter_max=0.1,
-            sleep_fn=fail_sleeps.append,
-        )
-    assert fail_attempts == 4
-    assert len(fail_sleeps) == 3
-
-    # Non-429 error is not retried.
-    non_429_attempts = 0
-
-    def bad_request():
-        nonlocal non_429_attempts
-        non_429_attempts += 1
-        raise ValueError("400 Bad Request")
-
-    with pytest.raises(ValueError):
-        ai_extractor.call_with_429_retry(bad_request, sleep_fn=lambda _d: None)
-    assert non_429_attempts == 1
-
-
-def test_gemini_mocked_client_redacts_pii_and_skips_explanation_for_normal(
-    isolated_env, monkeypatch: pytest.MonkeyPatch
+def test_sequential_fallback_groq_to_gemini_to_openrouter(
+    isolated_env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv("MOCK_AI", "false")
-    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-key-for-unit-test")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_fake_1")
+    monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_fake_2")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test_fake_3")
 
-    recorded_calls: list[tuple[str, object]] = []
+    calls_log: list[tuple[str, str, float]] = []
 
-    class FakeModels:
-        def generate_content(self, *, model: str, contents, config):
-            recorded_calls.append((model, contents))
-            if model == ai_extractor.EXTRACTION_MODEL:
-                return SimpleNamespace(
-                    parsed=ai_extractor.ExtractedReportSchema(
-                        lab_name="Kaveri Diagnostics",
-                        report_date="15-11-2025",
-                        readings=[
-                            ai_extractor.ExtractedReadingItem(
-                                raw_name="Haemoglobin",
-                                value=15.0,
-                                unit="g/dL",
-                                ref_min=13.0,
-                                ref_max=17.0,
-                            )
-                        ],
-                    )
-                )
-            raise AssertionError("Explanation model must not be called when all readings are NORMAL")
+    class FakeHttpError(Exception):
+        def __init__(self, status_code: int, message: str):
+            super().__init__(message)
+            self.status_code = status_code
 
-    monkeypatch.setattr(ai_extractor, "_get_gemini_client", lambda: SimpleNamespace(models=FakeModels()))
+    def fake_factory_1(spec: ai_extractor.ProviderSpec, api_key: str):
+        calls_log.append((spec.name, spec.model, ai_extractor.PROVIDER_TIMEOUT_SECONDS))
+
+        class _Client:
+            class chat:
+                class completions:
+                    @staticmethod
+                    def create(**_kwargs):
+                        if spec.name == "groq":
+                            raise FakeHttpError(429, "Rate limit exceeded gsk_secret_token")
+                        if spec.name == "gemini":
+                            content = json.dumps({
+                                "lab_name": "Kaveri Diagnostics",
+                                "report_date": "15-11-2025",
+                                "readings": [
+                                    {"raw_name": "Haemoglobin", "value": 15.0, "unit": "g/dL", "ref_min": 13.0, "ref_max": 17.0}
+                                ],
+                            })
+                            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+                        raise AssertionError("OpenRouter must NOT be called after Gemini succeeds")
+
+        return _Client()
+
+    monkeypatch.setattr(ai_extractor, "_build_openai_client", fake_factory_1)
 
     doc = fitz.open()
     page = doc.new_page()
@@ -199,88 +146,134 @@ def test_gemini_mocked_client_redacts_pii_and_skips_explanation_for_normal(
     pdf_bytes = doc.tobytes()
     doc.close()
 
-    result = ai_extractor.process_uploaded_report("normal_report.pdf", pdf_bytes, consent=True)
-    assert len(recorded_calls) == 1
-    model_used, prompt_sent = recorded_calls[0]
-    assert model_used == "gemini-3.8-flash"
-    assert "Secret Patient" not in str(prompt_sent)
-    assert "888999" not in str(prompt_sent)
-    assert "98765 43210" not in str(prompt_sent)
-    assert result.readings[0].evaluated.status == "NORMAL"
-    assert result.readings[0].explanation is None
-    assert result.readings[0].doctor_questions == []
+    with caplog.at_level("WARNING", logger="meditrack.extractor"):
+        res = ai_extractor.process_uploaded_report("normal_report.pdf", pdf_bytes, consent=True)
+
+    # Called sequentially (Groq once -> Gemini once), never OpenRouter, no sleeps
+    assert [c[0] for c in calls_log] == ["groq", "gemini"]
+    assert res.provider_used == "gemini"
+    assert res.readings[0].evaluated.status == "NORMAL"
+    assert res.readings[0].explanation is None
+    assert any("[groq] failed:" in rec.message for rec in caplog.records)
+    assert all("gsk_secret_token" not in rec.message for rec in caplog.records)
 
 
-def test_gemini_mocked_client_explains_only_flagged_readings(
-    isolated_env, monkeypatch: pytest.MonkeyPatch
+def test_sequential_fallback_to_openrouter_and_pii_redaction(
+    isolated_env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv("MOCK_AI", "false")
-    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-key-for-unit-test")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_fake_1")
+    monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_fake_2")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test_fake_3")
 
-    recorded_calls: list[tuple[str, object]] = []
+    prompts_sent: list[tuple[str, str]] = []
 
-    class FakeModels:
-        def generate_content(self, *, model: str, contents, config):
-            recorded_calls.append((model, contents))
-            if model == ai_extractor.EXTRACTION_MODEL:
-                return SimpleNamespace(
-                    parsed=ai_extractor.ExtractedReportSchema(
-                        lab_name="Narmada Diagnostics",
-                        report_date="15/05/2026",
-                        readings=[
-                            ai_extractor.ExtractedReadingItem(
-                                raw_name="Haemoglobin",
-                                value=15.0,
-                                unit="g/dL",
-                                ref_min=13.0,
-                                ref_max=17.0,
-                            ),
-                            ai_extractor.ExtractedReadingItem(
-                                raw_name="SGPT",
-                                value=62.0,
-                                unit="U/L",
-                                ref_min=7.0,
-                                ref_max=40.0,
-                            ),
-                        ],
-                    )
-                )
-            if model == ai_extractor.EXPLANATION_MODEL:
-                return SimpleNamespace(
-                    parsed=ai_extractor.BatchExplanationSchema(
-                        items=[
-                            ai_extractor.ReadingExplanationItem(
-                                index=1,
-                                explanation="ALT (SGPT) is above the listed reference range.",
-                                doctor_questions=["What could cause elevated ALT?", "Should we repeat liver enzymes?"],
-                            )
-                        ]
-                    )
-                )
-            raise AssertionError(f"Unexpected model {model}")
+    class FakeServerError(Exception):
+        def __init__(self, status_code: int, message: str):
+            super().__init__(message)
+            self.status_code = status_code
 
-    monkeypatch.setattr(ai_extractor, "_get_gemini_client", lambda: SimpleNamespace(models=FakeModels()))
+    def fake_factory(spec: ai_extractor.ProviderSpec, api_key: str):
+        class _Client:
+            class chat:
+                class completions:
+                    @staticmethod
+                    def create(*, model: str, messages, **_kwargs):
+                        prompts_sent.append((spec.name, str(messages)))
+                        if spec.name == "groq":
+                            raise TimeoutError("Request timed out after 30s")
+                        if spec.name == "gemini":
+                            # Empty JSON triggers immediate failover to OpenRouter
+                            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))])
+                        if "Do NOT diagnose, prescribe" in str(messages):
+                            content = json.dumps({
+                                "items": [{
+                                    "index": 1,
+                                    "explanation": "ALT (SGPT) is above the listed reference range.",
+                                    "doctor_questions": ["What could cause elevated ALT?", "Should we repeat liver enzymes?"],
+                                }]
+                            })
+                            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+                        content = "```json\n" + json.dumps({
+                            "lab_name": "Narmada Diagnostics",
+                            "report_date": "15/05/2026",
+                            "readings": [
+                                {"raw_name": "Haemoglobin", "value": 15.0, "unit": "g/dL", "ref_min": 13.0, "ref_max": 17.0},
+                                {"raw_name": "SGPT", "value": 62.0, "unit": "U/L", "ref_min": 7.0, "ref_max": 40.0},
+                            ],
+                        }) + "\n```"
+                        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+        return _Client()
+
+    monkeypatch.setattr(ai_extractor, "_build_openai_client", fake_factory)
 
     doc = fitz.open()
     page = doc.new_page()
     page.insert_text(
         (50, 72),
-        "Narmada Diagnostics\nReport Date: 15/05/2026\nHaemoglobin 15.0 g/dL\nSGPT 62 U/L\n",
+        "Narmada Diagnostics\nPatient Name: Secret Patient\nReport Date: 15/05/2026\nHaemoglobin 15.0 g/dL\nSGPT 62 U/L\n",
     )
     pdf_bytes = doc.tobytes()
     doc.close()
 
-    result = ai_extractor.process_uploaded_report("mixed.pdf", pdf_bytes, consent=True)
-    assert [m for m, _ in recorded_calls] == ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
-    _, explain_prompt = recorded_calls[1]
-    assert "ALT (SGPT)" in str(explain_prompt)
-    assert "Hemoglobin" not in str(explain_prompt)
+    with caplog.at_level("WARNING", logger="meditrack.extractor"):
+        result = ai_extractor.process_uploaded_report("mixed.pdf", pdf_bytes, consent=True)
 
+    # First 3 calls are extraction (groq -> gemini -> openrouter), 4th call is explanation (openrouter first!)
+    assert [p[0] for p in prompts_sent] == ["groq", "gemini", "openrouter", "openrouter"]
+    for _prov, body in prompts_sent:
+        assert "Secret Patient" not in body
+    assert result.provider_used == "openrouter"
     assert result.readings[0].evaluated.status == "NORMAL"
     assert result.readings[0].explanation is None
     assert result.readings[1].evaluated.status == "HIGH"
     assert result.readings[1].explanation == "ALT (SGPT) is above the listed reference range."
     assert len(result.readings[1].doctor_questions) == 2
+    assert any("[groq] failed:" in rec.message for rec in caplog.records)
+    assert any("[gemini] failed:" in rec.message for rec in caplog.records)
+
+
+def test_all_three_providers_fail_raises_clean_error(
+    isolated_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MOCK_AI", "false")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_fake_1")
+    monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_fake_2")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test_fake_3")
+
+    tried: list[str] = []
+
+    def fake_factory(spec: ai_extractor.ProviderSpec, api_key: str):
+        tried.append(spec.name)
+
+        class _Client:
+            class chat:
+                class completions:
+                    @staticmethod
+                    def create(**_kwargs):
+                        err = Exception(f"{spec.name} HTTP 503 unavailable")
+                        err.status_code = 503
+                        raise err
+
+        return _Client()
+
+    monkeypatch.setattr(ai_extractor, "_build_openai_client", fake_factory)
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((50, 72), "Lab\nDate: 15-05-2026\nHaemoglobin: 14.0 g/dL (13.0 - 17.0)")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    with pytest.raises(ai_extractor.AllProvidersFailedError) as exc_info:
+        ai_extractor.process_uploaded_report("fail.pdf", pdf_bytes, consent=True)
+
+    assert tried == ["groq", "gemini", "openrouter"]
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.error == "All 3 LLMs busy, try again in 1 min"
+    assert exc_info.value.providers_tried == ["groq", "gemini", "openrouter"]
+    assert list(isolated_env["upload_dir"].iterdir()) == []
 
 
 def test_scanned_pdf_low_text_triggers_vision_crop_path(isolated_env) -> None:
@@ -391,51 +384,34 @@ def test_indian_lab_quirks_parsing_flags_ranges_and_multipage(isolated_env) -> N
     assert list(isolated_env["upload_dir"].iterdir()) == []
 
 
-def test_real_gemini_503_retry_fallback_and_error_classification(
+def test_explanation_fallback_when_explanations_fail_and_key_sanitization(
     isolated_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MOCK_AI", "false")
-    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-key-for-unit-test")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_fake_1")
+    monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_fake_2")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test_fake_3")
 
-    class FakeServer503Error(Exception):
-        def __init__(self):
-            super().__init__("503 UNAVAILABLE high demand")
-            self.status_code = 503
+    def partial_fail_factory(spec: ai_extractor.ProviderSpec, api_key: str):
+        class _Client:
+            class chat:
+                class completions:
+                    @staticmethod
+                    def create(*, model: str, messages, **_kwargs):
+                        # Extraction succeeds on Groq; explanation fails across all 3 -> falls back cleanly
+                        if "Do NOT diagnose, prescribe" in str(messages):
+                            err = Exception("HTTP 503 unavailable")
+                            err.status_code = 503
+                            raise err
+                        content = (
+                            '{"lab_name": "Sahyadri Clinical Lab", "report_date": "2026-05-15", "readings": '
+                            '[{"raw_name": "Serum Creatinine", "value": "1.8 H", "unit": "mg/dL", "ref_min": 0.7, "ref_max": 1.3}]}'
+                        )
+                        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
 
-    calls = 0
+        return _Client()
 
-    def transient_503():
-        nonlocal calls
-        calls += 1
-        if calls < 2:
-            raise FakeServer503Error()
-        return "recovered"
-
-    assert ai_extractor.call_with_429_retry(transient_503, jitter_max=0.0, sleep_fn=lambda _d: None) == "recovered"
-    assert calls == 2
-
-    # Partial corrupted explanation item falls back cleanly instead of crashing report upload
-    class PartialFailModels:
-        def generate_content(self, *, model: str, contents, config):
-            if model == ai_extractor.EXTRACTION_MODEL:
-                return SimpleNamespace(
-                    parsed=ai_extractor.ExtractedReportSchema(
-                        lab_name="Sahyadri Clinical Lab",
-                        report_date="2026-05-15",
-                        readings=[
-                            ai_extractor.ExtractedReadingItem(
-                                raw_name="Serum Creatinine",
-                                value="1.8 H",
-                                unit="mg/dL",
-                                ref_min=0.7,
-                                ref_max=1.3,
-                            )
-                        ],
-                    )
-                )
-            raise FakeServer503Error()
-
-    monkeypatch.setattr(ai_extractor, "_get_gemini_client", lambda: SimpleNamespace(models=PartialFailModels()))
+    monkeypatch.setattr(ai_extractor, "_build_openai_client", partial_fail_factory)
     doc = fitz.open()
     page = doc.new_page()
     page.insert_text((50, 72), "Sahyadri Clinical Lab\nDate: 15-05-2026\nSerum Creatinine: 1.8 mg/dL (0.7 - 1.3)")
@@ -443,22 +419,19 @@ def test_real_gemini_503_retry_fallback_and_error_classification(
     doc.close()
 
     res = ai_extractor.process_uploaded_report("creatinine.pdf", pdf_bytes, consent=True)
+    assert res.provider_used == "groq"
     assert res.readings[0].evaluated.status == "HIGH"
     assert res.readings[0].explanation is not None
     assert len(res.readings[0].doctor_questions) == 2
-
-    # Auth failure produces clear 502 error message
-    class AuthFailModels:
-        def generate_content(self, **_kwargs):
-            err = Exception("403 PERMISSION_DENIED API_KEY_INVALID")
-            err.status_code = 403
-            raise err
-
-    monkeypatch.setattr(ai_extractor, "_get_gemini_client", lambda: SimpleNamespace(models=AuthFailModels()))
-    with pytest.raises(ai_extractor.ExtractionProviderError) as exc_info:
-        ai_extractor.process_uploaded_report("creatinine.pdf", pdf_bytes, consent=True)
-    assert "authentication failed" in str(exc_info.value).lower()
     assert list(isolated_env["upload_dir"].iterdir()) == []
+
+    # Verify secret tokens are stripped from logged error summaries
+    leaked = Exception("Invalid key gsk_ABC123xyz and AQ.Abc123 and sk-or-v1-999 Bearer supersecret")
+    leaked.status_code = 401
+    sanitized = ai_extractor._sanitize_error_for_log(leaked)
+    for token in ("gsk_ABC123xyz", "AQ.Abc123", "sk-or-v1-999", "supersecret"):
+        assert token not in sanitized
+    assert "HTTP 401" in sanitized
 
 
 def test_spoofed_magic_bytes_rejected(isolated_env) -> None:

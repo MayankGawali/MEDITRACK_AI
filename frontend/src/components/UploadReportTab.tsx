@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { uploadReport } from "@/lib/api";
-import type { ReportDetail } from "@/lib/types";
+import { useEffect, useRef, useState } from "react";
+import { fetchLlmHealth, uploadReport } from "@/lib/api";
+import type { LlmHealthStatus, ReportDetail } from "@/lib/types";
 
 const ACCEPTED_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png"];
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -24,6 +24,21 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [llmHealth, setLlmHealth] = useState<LlmHealthStatus | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchLlmHealth()
+      .then((status) => {
+        if (!cancelled) setLlmHealth(status);
+      })
+      .catch(() => {
+        // Ignore transient offline status on initial mount.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function validateAndSelectFile(file: File | null) {
     setErrorMessage(null);
@@ -278,18 +293,54 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
               role="status"
               className="rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-xs leading-relaxed text-teal-900"
             >
-              Scrubbing patient identifiers, extracting raw readings, and
-              computing deterministic clinical ranges. Raw temporary files are
-              deleted immediately after analysis.
+              Scrubbing patient identifiers locally and running sequential cloud
+              extraction (Groq → Gemini → OpenRouter) with deterministic Python
+              range evaluation. Raw temporary files are deleted immediately
+              after analysis.
             </div>
           )}
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-slate-500">
-              {selectedFile && !consent
-                ? "Confirm privacy consent above to analyze."
-                : "Processed locally at http://localhost:8000"}
-            </p>
+            <div className="space-y-1">
+              <p className="text-xs text-slate-500">
+                {selectedFile && !consent
+                  ? "Confirm privacy consent above to analyze."
+                  : "Processed locally at http://localhost:8000"}
+              </p>
+              {llmHealth && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                  <span>Fallback chain:</span>
+                  {(
+                    [
+                      ["Groq", llmHealth.groq],
+                      ["Gemini", llmHealth.gemini],
+                      ["OpenRouter", llmHealth.openrouter],
+                    ] as const
+                  ).map(([label, ready]) => (
+                    <span
+                      key={label}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
+                        ready
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border-slate-200 bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          ready ? "bg-emerald-500" : "bg-slate-400"
+                        }`}
+                      />
+                      {label}
+                    </span>
+                  ))}
+                  {llmHealth.mock_ai && (
+                    <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800">
+                      MOCK_AI
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
             <button
               type="submit"
               disabled={!selectedFile || !consent || isUploading}

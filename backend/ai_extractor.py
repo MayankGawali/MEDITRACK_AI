@@ -1,22 +1,20 @@
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import math
 import os
-import random
 import re
-import time
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import pymupdf as fitz
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types
+from openai import OpenAI
 from pydantic import BaseModel, Field, field_validator
 
 from clinical_engine import FLAGGED_STATUSES, EvaluatedReading, evaluate_reading
@@ -30,10 +28,17 @@ ALLOWED_EXTENSIONS = frozenset({".pdf", ".jpg", ".jpeg", ".png"})
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_SCAN_PAGES = 10
 SELECTABLE_TEXT_THRESHOLD = 50
-EXTRACTION_MODEL = "gemini-3.8-flash"
-EXPLANATION_MODEL = "gemini-3.5-flash-lite"
-MAX_RETRIES_429 = 3
+PROVIDER_TIMEOUT_SECONDS = 30.0
+MAX_RETRIES_PER_PROVIDER = 1
 HEADER_CROP_FRACTION = 0.15
+
+_KEY_PLACEHOLDERS = frozenset({
+    "",
+    "your_key_here",
+    "your_groq_key_here",
+    "your_gemini_key_here",
+    "your_openrouter_key_here",
+})
 
 EDUCATIONAL_DISCLAIMER = (
     "Educational use only — not a medical diagnosis. Biomarker interpretations "
@@ -150,11 +155,30 @@ class ExtractionInputError(ValueError):
 
 
 class ExtractionProviderError(RuntimeError):
-    """Raised when cloud extraction fails after retries or configuration checks."""
+    """Raised when cloud extraction fails after sequential provider fallback."""
 
     def __init__(self, message: str, status_code: int = 502) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+class AllProvidersFailedError(ExtractionProviderError):
+    """Raised when all configured cloud LLM providers fail sequentially."""
+
+    def __init__(self, providers_tried: list[str]) -> None:
+        self.error = "All 3 LLMs busy, try again in 1 min"
+        self.providers_tried = list(providers_tried)
+        super().__init__(self.error, status_code=503)
+
+
+@dataclass(frozen=True)
+class ProviderSpec:
+    """Configuration for a single OpenAI-compatible chat completions provider."""
+
+    name: str
+    base_url: str
+    env_key: str
+    model: str
 
 
 class ExtractedReadingItem(BaseModel):
@@ -219,6 +243,7 @@ class ProcessedReportResult:
     disclaimer: str
     critical_alerts: list[str]
     readings: list[ProcessedReading]
+    provider_used: str = "mock"
 
 
 def is_mock_ai_enabled() -> bool:
@@ -449,6 +474,49 @@ def extract_pdf_selectable_text(pdf_bytes: bytes) -> str:
         doc.close()
 
 
+def get_provider_chain() -> list[ProviderSpec]:
+    """Return the exact ordered 3-provider sequential fallback chain."""
+    return [
+        ProviderSpec(
+            name="groq",
+            base_url="https://api.groq.com/openai/v1",
+            env_key="GROQ_API_KEY",
+            model=os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b").strip()
+            or "qwen/qwen3.8-27b",
+        ),
+        ProviderSpec(
+            name="gemini",
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            env_key="GEMINI_API_KEY",
+            model=os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest").strip()
+            or "gemini-flash-lite-latest",
+        ),
+        ProviderSpec(
+            name="openrouter",
+            base_url="https://openrouter.ai/api/v1",
+            env_key="OPENROUTER_API_KEY",
+            model=os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3.5-super-vl:free").strip()
+            or "nvidia/nemotron-3.5-super-vl:free",
+        ),
+    ]
+
+
+def _is_key_configured(env_key: str) -> bool:
+    """Return True when an API key env var holds a real non-placeholder value."""
+    val = os.getenv(env_key, "").strip()
+    return bool(val) and val.lower() not in _KEY_PLACEHOLDERS
+
+
+def llm_health_status() -> dict[str, bool]:
+    """Return boolean key availability per provider without ever returning key material."""
+    return {
+        "groq": _is_key_configured("GROQ_API_KEY"),
+        "gemini": _is_key_configured("GEMINI_API_KEY"),
+        "openrouter": _is_key_configured("OPENROUTER_API_KEY"),
+        "mock_ai": is_mock_ai_enabled(),
+    }
+
+
 def _extract_http_status_code(exc: Exception) -> int | None:
     """Inspect common SDK/HTTP exception attributes for a numeric HTTP status code."""
     code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
@@ -459,132 +527,119 @@ def _extract_http_status_code(exc: Exception) -> int | None:
     return resp_code if isinstance(resp_code, int) else None
 
 
-def _is_rate_limit_error(exc: Exception) -> bool:
-    """Detect HTTP 429 / RESOURCE_EXHAUSTED exceptions from google-genai or HTTP clients."""
-    if _extract_http_status_code(exc) == 429:
-        return True
-    msg = str(exc).upper()
-    return "429" in msg or "RESOURCE_EXHAUSTED" in msg or "RATE_LIMIT" in msg
+def _sanitize_error_for_log(exc: Exception) -> str:
+    """Format a concise provider failure summary while scrubbing potential API key tokens."""
+    status = _extract_http_status_code(exc)
+    raw = f"{type(exc).__name__}"
+    if status is not None:
+        raw += f" (HTTP {status})"
+    msg = re.sub(r"\s+", " ", str(exc)).strip()
+    if msg:
+        msg = re.sub(r"(?:gsk_|sk-or-v1-|sk-|AIza|AQ\.)[A-Za-z0-9._-]+", "[REDACTED_KEY]", msg)
+        msg = re.sub(r"Bearer\s+\S+", "Bearer [REDACTED]", msg, flags=re.IGNORECASE)
+        raw += f": {msg[:140]}"
+    return raw
 
 
-def _is_transient_provider_error(exc: Exception) -> bool:
-    """Detect transient retryable provider failures (HTTP 429 or 503 UNAVAILABLE spikes)."""
-    if _is_rate_limit_error(exc):
-        return True
-    status_code = _extract_http_status_code(exc)
-    if status_code in {502, 503, 504}:
-        return True
-    msg = str(exc).upper()
-    return "503" in msg or "UNAVAILABLE" in msg or "HIGH DEMAND" in msg
-
-
-def _extract_retry_after_seconds(exc: Exception) -> float | None:
-    """Extract numeric Retry-After header seconds if exposed on the exception."""
-    headers = getattr(exc, "headers", None)
-    if headers is None:
-        response = getattr(exc, "response", None)
-        headers = getattr(response, "headers", None) if response is not None else None
-    if not headers:
-        return None
-    for key, val in headers.items():
-        if str(key).lower() == "retry-after":
-            try:
-                seconds = float(val)
-                if seconds >= 0:
-                    return min(seconds, 30.0)
-            except (TypeError, ValueError):
-                return None
-    return None
-
-
-def call_with_429_retry(
-    fn: Callable[[], Any],
-    *,
-    max_retries: int = MAX_RETRIES_429,
-    base_delay: float = 1.0,
-    max_delay: float = 16.0,
-    jitter_max: float = 0.5,
-    sleep_fn: Callable[[float], None] = time.sleep,
-) -> Any:
-    """
-    Execute a Gemini API call with bounded exponential backoff + jitter on HTTP 429
-    or transient 503 availability spikes. Non-transient 4xx errors fail immediately.
-    """
-    attempt = 0
-    while True:
-        try:
-            return fn()
-        except Exception as exc:
-            if not _is_transient_provider_error(exc) or attempt >= max_retries:
-                raise
-            retry_after = _extract_retry_after_seconds(exc)
-            if retry_after is not None:
-                delay = retry_after
-            else:
-                exp_delay = base_delay * (2**attempt)
-                delay = min(max_delay, exp_delay + random.uniform(0.0, jitter_max))
-            attempt += 1
-            logger.warning("Transient Gemini API error; retrying attempt %s/%s.", attempt, max_retries)
-            sleep_fn(delay)
-
-
-def _get_gemini_client() -> genai.Client:
-    """Create an authenticated google-genai client using backend/.env API key."""
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key or api_key == "your_key_here":
-        raise ExtractionProviderError(
-            "GEMINI_API_KEY is missing or unconfigured in backend/.env. Set MOCK_AI=true for offline testing or add a valid key.",
-            status_code=503,
-        )
-    return genai.Client(api_key=api_key)
-
-
-def _classify_provider_error(exc: Exception, default_label: str) -> ExtractionProviderError:
-    """Map provider/SDK exceptions to clean HTTP statuses and actionable messages without leaking secrets."""
-    status_code = _extract_http_status_code(exc)
-    msg = str(exc).upper()
-
-    if status_code in {401, 403} or any(
-        tok in msg for tok in ("API_KEY_INVALID", "API KEY NOT VALID", "PERMISSION_DENIED", "UNAUTHENTICATED")
-    ):
-        return ExtractionProviderError(
-            "Gemini API authentication failed. Please check GEMINI_API_KEY in backend/.env.",
-            status_code=502,
-        )
-    if _is_rate_limit_error(exc):
-        return ExtractionProviderError(
-            "Gemini API rate limit reached after retries. Please wait a moment and try again.",
-            status_code=429,
-        )
-    if status_code == 503 or "UNAVAILABLE" in msg or "HIGH DEMAND" in msg:
-        return ExtractionProviderError(
-            "Gemini cloud service is temporarily experiencing high demand. Please retry in a few seconds.",
-            status_code=503,
-        )
-    return ExtractionProviderError(default_label, status_code=502)
+def _build_openai_client(spec: ProviderSpec, api_key: str) -> OpenAI:
+    """Construct an OpenAI-compatible client with 30s timeout and zero hidden SDK retries."""
+    return OpenAI(
+        base_url=spec.base_url,
+        api_key=api_key,
+        timeout=PROVIDER_TIMEOUT_SECONDS,
+        max_retries=0,
+    )
 
 
 def _strip_json_fences(raw_text: str) -> str:
-    """Strip markdown ```json fences if a model response includes formatting wrappers."""
-    cleaned = raw_text.strip()
+    """Strip reasoning blocks, markdown code fences, and extract the outermost JSON object."""
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", raw_text, flags=re.IGNORECASE).strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\s*```$", "", cleaned)
-    return cleaned.strip()
+    cleaned = cleaned.strip()
+    if not cleaned:
+        raise ValueError("Empty JSON response.")
+    if cleaned.startswith("{"):
+        try:
+            _, end_idx = json.JSONDecoder().raw_decode(cleaned)
+            return cleaned[:end_idx]
+        except json.JSONDecodeError:
+            pass
+    start = cleaned.find("{")
+    if start != -1:
+        _, end_idx = json.JSONDecoder().raw_decode(cleaned[start:])
+        return cleaned[start : start + end_idx]
+    raise ValueError("No JSON object found in model response.")
 
 
-def _parse_schema_response(response: Any, schema_cls: type[BaseModel]) -> Any:
-    """Parse structured Pydantic output from google-genai response.parsed or response.text."""
-    parsed = getattr(response, "parsed", None)
-    if isinstance(parsed, schema_cls):
-        return parsed
-    if isinstance(parsed, dict):
-        return schema_cls.model_validate(parsed)
+def _should_retry_provider_once(exc: Exception) -> bool:
+    """Allow at most 1 immediate retry only on transient server/rate errors, never timeouts or auth."""
+    status = _extract_http_status_code(exc)
+    return status in {429, 500, 503}
 
-    raw_text = getattr(response, "text", None)
-    if not isinstance(raw_text, str) or not raw_text.strip():
-        raise ValueError("Empty structured response from Gemini.")
-    return schema_cls.model_validate_json(_strip_json_fences(raw_text))
+
+def _call_openai_providers_sequentially(
+    messages: list[dict[str, Any]],
+    schema_cls: type[BaseModel],
+    *,
+    temperature: float = 0.0,
+    required_key: str | None = None,
+    provider_order: list[str] | None = None,
+    max_retries_per_provider: int = 0,
+) -> tuple[Any, str]:
+    """
+    Sequentially call Groq -> Gemini -> OpenRouter via OpenAI chat completions.
+    On 429, 503, 500, timeout, auth/model errors, or empty JSON, logs
+    '[provider] failed: [error]' and immediately advances without sleeping.
+    """
+    chain = get_provider_chain()
+    if provider_order:
+        rank = {name: idx for idx, name in enumerate(provider_order)}
+        chain = sorted(chain, key=lambda s: rank.get(s.name, len(chain)))
+
+    capped_retries = max(0, min(max_retries_per_provider, MAX_RETRIES_PER_PROVIDER))
+    providers_tried: list[str] = []
+
+    for spec in chain:
+        providers_tried.append(spec.name)
+        if not _is_key_configured(spec.env_key):
+            logger.warning("[%s] failed: API key not configured", spec.name)
+            continue
+
+        api_key = os.getenv(spec.env_key, "").strip()
+        client = _build_openai_client(spec, api_key)
+
+        last_exc: Exception | None = None
+        for attempt in range(capped_retries + 1):
+            try:
+                response = client.chat.completions.create(
+                    model=spec.model,
+                    messages=messages,
+                    temperature=temperature,
+                )
+                choices = getattr(response, "choices", None) or []
+                raw_content = getattr(choices[0].message, "content", None) if choices else None
+                if not isinstance(raw_content, str) or not raw_content.strip():
+                    raise ValueError("Empty completion content.")
+
+                json_blob = _strip_json_fences(raw_content)
+                parsed_obj = json.loads(json_blob)
+                if not isinstance(parsed_obj, dict) or not parsed_obj:
+                    raise ValueError("Empty JSON object.")
+                if required_key and required_key not in parsed_obj:
+                    raise ValueError(f"Missing required JSON key '{required_key}'.")
+
+                return schema_cls.model_validate(parsed_obj), spec.name
+            except Exception as exc:
+                last_exc = exc
+                if attempt < capped_retries and _should_retry_provider_once(exc):
+                    continue
+                break
+
+        logger.warning("[%s] failed: %s", spec.name, _sanitize_error_for_log(last_exc or RuntimeError("Unknown error")))
+
+    raise AllProvidersFailedError(providers_tried)
 
 
 def _parse_range_bounds(range_str: str) -> tuple[float | None, float | None]:
@@ -768,61 +823,72 @@ def _mock_extract_from_scan() -> ExtractedReportSchema:
     )
 
 
-def _invoke_gemini_extraction(contents: Any, *, mode_label: str) -> ExtractedReportSchema:
-    """Execute structured Gemini extraction with retry, status classification, and schema parsing."""
-    client = _get_gemini_client()
+_EXTRACTION_SYSTEM_PROMPT = (
+    "You are a precise clinical laboratory report parser. Extract laboratory metadata and raw "
+    "numeric biomarker readings from scrubbed medical report data. Return ONLY strict valid JSON "
+    "matching this exact schema:\n"
+    '{"lab_name": string|null, "report_date": string|null, "readings": ['
+    '{"raw_name": string, "value": number|null, "unit": string, "ref_min": number|null, "ref_max": number|null}'
+    "]}\n"
+    "Rules: Return ONLY raw values, units, and reported reference bounds (ref_min, ref_max). "
+    "Do NOT compute, infer, or output clinical status."
+)
 
-    def _call() -> Any:
-        return client.models.generate_content(
-            model=EXTRACTION_MODEL,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=ExtractedReportSchema,
-                temperature=0.0,
+_EXPLANATION_SYSTEM_PROMPT = (
+    "You write calm, plain-language educational summaries (2-3 sentences max) and exactly 2 concise "
+    "questions for a patient to ask their doctor for each flagged biomarker provided. Do NOT diagnose, "
+    "prescribe, or alter the provided status. Return ONLY strict valid JSON matching:\n"
+    '{"items": [{"index": integer, "explanation": string, "doctor_questions": [string, string]}]}'
+)
+
+
+def _extract_with_llm_text(redacted_text: str) -> tuple[ExtractedReportSchema, str]:
+    """Run sequential 3-provider extraction on PII-redacted text."""
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": _EXTRACTION_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": (
+                "Extract laboratory metadata and biomarker readings from this scrubbed report text:\n\n"
+                f"{redacted_text}"
             ),
-        )
-
-    try:
-        response = call_with_429_retry(_call)
-    except ExtractionProviderError:
-        raise
-    except Exception as exc:
-        logger.error("Gemini %s extraction failed: %s", mode_label, type(exc).__name__)
-        raise _classify_provider_error(exc, f"Cloud {mode_label} extraction failed.") from exc
-
-    try:
-        return _parse_schema_response(response, ExtractedReportSchema)
-    except Exception as exc:
-        logger.error("Gemini %s structured parsing failed: %s", mode_label, type(exc).__name__)
-        raise ExtractionProviderError(
-            "Gemini returned an unreadable structured response. Please retry the upload.",
-            status_code=502,
-        ) from exc
-
-
-def _extract_with_gemini_text(redacted_text: str) -> ExtractedReportSchema:
-    """Call gemini-3.8-flash on PII-redacted text with strict Pydantic response_schema."""
-    prompt = (
-        "Extract laboratory metadata and numeric biomarker readings from this scrubbed "
-        "medical report text. Return ONLY raw measured values, raw biomarker names, "
-        "reported units, and reported reference bounds (ref_min, ref_max). "
-        "Do NOT calculate or infer clinical status.\n\n"
-        f"{redacted_text}"
+        },
+    ]
+    return _call_openai_providers_sequentially(
+        messages,
+        ExtractedReportSchema,
+        temperature=0.0,
+        required_key="readings",
     )
-    return _invoke_gemini_extraction(prompt, mode_label="report")
 
 
-def _extract_with_gemini_images(cropped_images: list[bytes]) -> ExtractedReportSchema:
-    """Call gemini-3.8-flash multimodal vision on header-cropped image bytes."""
-    contents: list[Any] = [
-        "Extract laboratory metadata and numeric biomarker readings from these header-cropped "
-        "lab report page images. Return ONLY raw biomarker names, numeric values, units, and "
-        "reference bounds (ref_min, ref_max). Do NOT compute or output clinical status."
+def _extract_with_llm_images(cropped_images: list[bytes]) -> tuple[ExtractedReportSchema, str]:
+    """Run sequential 3-provider multimodal extraction on header-cropped image bytes."""
+    user_parts: list[dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": "Extract laboratory metadata and biomarker readings from these header-cropped lab report images.",
+        }
     ]
     for img_bytes in cropped_images:
-        contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/png"))
-    return _invoke_gemini_extraction(contents, mode_label="scan")
+        b64 = base64.b64encode(img_bytes).decode("ascii")
+        user_parts.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/png;base64,{b64}"},
+            }
+        )
+
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": _EXTRACTION_SYSTEM_PROMPT},
+        {"role": "user", "content": user_parts},
+    ]
+    return _call_openai_providers_sequentially(
+        messages,
+        ExtractedReportSchema,
+        temperature=0.0,
+        required_key="readings",
+    )
 
 
 def _mock_generate_explanations(flagged: list[tuple[int, EvaluatedReading]]) -> dict[int, tuple[str, list[str]]]:
@@ -847,35 +913,12 @@ def _mock_generate_explanations(flagged: list[tuple[int, EvaluatedReading]]) -> 
     return results
 
 
-def _parse_explanation_items_lenient(response: Any) -> list[ReadingExplanationItem]:
-    """Parse batch explanation items, salvaging valid entries if any single item is malformed."""
-    try:
-        batch = _parse_schema_response(response, BatchExplanationSchema)
-        return list(batch.items)
-    except Exception:
-        raw_text = getattr(response, "text", None)
-        if not isinstance(raw_text, str) or not raw_text.strip():
-            return []
-        try:
-            payload = json.loads(_strip_json_fences(raw_text))
-        except Exception:
-            return []
-        raw_items = payload.get("items") if isinstance(payload, dict) else payload
-        if not isinstance(raw_items, list):
-            return []
-        valid_items: list[ReadingExplanationItem] = []
-        for raw_entry in raw_items:
-            try:
-                valid_items.append(ReadingExplanationItem.model_validate(raw_entry))
-            except Exception:
-                continue
-        return valid_items
-
-
-def _generate_explanations_with_gemini(
+def _generate_explanations_with_llm(
     flagged: list[tuple[int, EvaluatedReading]],
+    *,
+    preferred_provider: str | None = None,
 ) -> dict[int, tuple[str, list[str]]]:
-    """Call gemini-3.5-flash-lite ONLY for flagged readings, falling back safely per item."""
+    """Generate plain-language educational explanations for flagged readings using sequential fallback."""
     if not flagged:
         return {}
 
@@ -894,29 +937,21 @@ def _generate_explanations_with_gemini(
         }
         for idx, r in flagged
     ]
-    prompt = (
-        "Provide calm, plain-language educational explanations (2-3 sentences max) and exactly 2 "
-        "concise questions for the patient to ask their doctor for each flagged biomarker below. "
-        "Do NOT diagnose, prescribe, or alter the provided status.\n\n"
-        f"{json.dumps(payload)}"
-    )
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": _EXPLANATION_SYSTEM_PROMPT},
+        {"role": "user", "content": json.dumps(payload)},
+    ]
 
+    provider_order = [preferred_provider] if preferred_provider and preferred_provider != "mock" else None
     try:
-        client = _get_gemini_client()
-
-        def _call() -> Any:
-            return client.models.generate_content(
-                model=EXPLANATION_MODEL,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=BatchExplanationSchema,
-                    temperature=0.2,
-                ),
-            )
-
-        response = call_with_429_retry(_call)
-        items = _parse_explanation_items_lenient(response)
+        batch, _used = _call_openai_providers_sequentially(
+            messages,
+            BatchExplanationSchema,
+            temperature=0.2,
+            required_key="items",
+            provider_order=provider_order,
+        )
+        items = list(batch.items)
     except Exception as exc:
         logger.warning("Explanation generation fallback triggered: %s", type(exc).__name__)
         return _mock_generate_explanations(flagged)
@@ -945,9 +980,9 @@ def process_uploaded_report(
     consent: bool,
 ) -> ProcessedReportResult:
     """
-    Validate, transiently stage, scrub PII, extract biomarkers via PyMuPDF + Gemini
-    (or MOCK_AI), evaluate status strictly in Python, explain flagged rows, and
-    immediately delete the temporary uploaded file from disk.
+    Validate, transiently stage, scrub PII, extract biomarkers via PyMuPDF + sequential
+    3-provider LLM fallback (or MOCK_AI), evaluate status strictly in Python, explain
+    flagged rows, and immediately delete the temporary uploaded file from disk.
     """
     if not consent:
         raise ExtractionInputError(
@@ -965,32 +1000,32 @@ def process_uploaded_report(
             if len(selectable_text.strip()) > SELECTABLE_TEXT_THRESHOLD:
                 logger.info("Processing report via digital PDF path.")
                 redacted_text = redact_pii(selectable_text)
-                extracted = (
-                    _mock_extract_from_redacted_text(redacted_text)
-                    if is_mock_ai_enabled()
-                    else _extract_with_gemini_text(redacted_text)
-                )
-                # Hybrid PDF fallback: if selectable header/footer text yielded zero readings in live mode, retry via vision crop.
-                if not extracted.readings and not is_mock_ai_enabled():
-                    logger.info("Digital PDF yielded zero readings; retrying via cropped PDF vision path.")
-                    cropped_pages = render_pdf_pages_cropped(file_bytes)
-                    extracted = _extract_with_gemini_images(cropped_pages)
+                if is_mock_ai_enabled():
+                    extracted = _mock_extract_from_redacted_text(redacted_text)
+                    provider_used = "mock"
+                else:
+                    extracted, provider_used = _extract_with_llm_text(redacted_text)
+                    # Hybrid PDF fallback: if selectable header/footer text yielded zero readings, try vision crop.
+                    if not extracted.readings:
+                        logger.info("Digital PDF yielded zero readings; retrying via cropped PDF vision path.")
+                        cropped_pages = render_pdf_pages_cropped(file_bytes)
+                        extracted, provider_used = _extract_with_llm_images(cropped_pages)
             else:
                 logger.info("Processing report via scanned PDF vision path.")
                 cropped_pages = render_pdf_pages_cropped(file_bytes)
-                extracted = (
-                    _mock_extract_from_scan()
-                    if is_mock_ai_enabled()
-                    else _extract_with_gemini_images(cropped_pages)
-                )
+                if is_mock_ai_enabled():
+                    extracted = _mock_extract_from_scan()
+                    provider_used = "mock"
+                else:
+                    extracted, provider_used = _extract_with_llm_images(cropped_pages)
         else:
             logger.info("Processing report via image vision path.")
             cropped_image = crop_image_header(file_bytes, ext)
-            extracted = (
-                _mock_extract_from_scan()
-                if is_mock_ai_enabled()
-                else _extract_with_gemini_images([cropped_image])
-            )
+            if is_mock_ai_enabled():
+                extracted = _mock_extract_from_scan()
+                provider_used = "mock"
+            else:
+                extracted, provider_used = _extract_with_llm_images([cropped_image])
 
         report_date, date_inferred = resolve_report_date(
             extracted_date=extracted.report_date,
@@ -1018,7 +1053,7 @@ def process_uploaded_report(
             for idx, reading in enumerate(evaluated_list)
             if reading.status in FLAGGED_STATUSES
         ]
-        explanations = _generate_explanations_with_gemini(flagged_pairs)
+        explanations = _generate_explanations_with_llm(flagged_pairs, preferred_provider=provider_used)
 
         processed_readings: list[ProcessedReading] = []
         critical_alerts: list[str] = []
@@ -1048,6 +1083,7 @@ def process_uploaded_report(
             disclaimer=EDUCATIONAL_DISCLAIMER,
             critical_alerts=critical_alerts,
             readings=processed_readings,
+            provider_used=provider_used,
         )
     finally:
         # Never allow uploaded sensitive medical documents to linger on disk.

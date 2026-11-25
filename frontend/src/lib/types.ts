@@ -24,9 +24,17 @@ export interface ReportDetail {
   report_date: string;
   date_inferred: boolean;
   lab_name: string;
+  provider_used?: string | null;
   disclaimer: string;
   critical_alerts: string[];
   readings: Reading[];
+}
+
+export interface LlmHealthStatus {
+  groq: boolean;
+  gemini: boolean;
+  openrouter: boolean;
+  mock_ai: boolean;
 }
 
 export interface ReportSummary {
