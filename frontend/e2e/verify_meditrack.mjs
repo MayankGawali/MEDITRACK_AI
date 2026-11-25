@@ -10,6 +10,15 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const FIXTURES_DIR = path.join(REPO_ROOT, "backend", "tests", "fixtures");
 const FRONTEND_URL = process.env.E2E_FRONTEND_URL ?? "http://localhost:3000";
+const SCREENSHOT_DIR = process.env.E2E_SCREENSHOT_DIR ?? "";
+
+async function maybeShot(page, filename, fullPage = false) {
+  if (!SCREENSHOT_DIR) return;
+  fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, filename), fullPage });
+}
 
 function resolveChromiumExecutable() {
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
@@ -126,7 +135,9 @@ async function main() {
 
   try {
     await page.goto(FRONTEND_URL, { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "MediTrack" }).waitFor({ timeout: 10000 });
+    await page.locator("header").getByText("MediTrack").waitFor({ timeout: 10000 });
+    await page.getByRole("heading", { level: 1 }).waitFor({ timeout: 10000 });
+    await maybeShot(page, "01-upload-hero.png", true);
 
     // Verify Tailwind CSS v4 compiled and applied styling (MT badge has teal-700 background).
     const brandBg = await page
@@ -139,17 +150,32 @@ async function main() {
       `Expected compiled Tailwind background on MT badge, got ${brandBg}`
     );
 
-    // Verify full-bleed BloodStreamCanvas and interactive HUD stream toggle + tooltip
-    const streamCanvasBox = await page.locator('[data-testid="blood-stream-canvas"]').boundingBox();
+    // Verify interactive 3D BloodStream Hero, state preset pills, 4-stage pipeline & HUD toggle
+    const heroBox = await page.locator('[data-testid="blood-stream-3d"]').boundingBox();
     assert.ok(
-      streamCanvasBox && streamCanvasBox.width >= 1000 && streamCanvasBox.height >= 600,
-      "Expected full-bleed BloodStreamCanvas dimensions"
+      heroBox && heroBox.width >= 1000 && heroBox.height >= 300,
+      "Expected 3D BloodStream hero dimensions"
     );
+    const canvasBox = await page.locator('[data-testid="blood-stream-canvas"]').boundingBox();
+    assert.ok(
+      canvasBox && canvasBox.width >= 1000 && canvasBox.height >= 300,
+      "Expected BloodStream3D canvas/fallback bounds"
+    );
+    for (const preset of [
+      "Immune Response (High WBC)",
+      "Lipid Surge (High LDL/TG)",
+      "Anemia (Low Hb)",
+      "Normal Flow",
+    ]) {
+      const btn = page.getByRole("button", { name: preset });
+      await btn.click();
+      assert.equal(await btn.getAttribute("aria-pressed"), "true");
+    }
     const streamToggle = page.locator("#stream-toggle-button");
     assert.match(await streamToggle.innerText(), /Stream: Live/);
     await streamToggle.focus();
     const hudTooltipText = await page.locator("#stream-hud-tooltip").innerText();
-    assert.ok(hudTooltipText.includes("Hemodynamic Biomarker Stream"));
+    assert.ok(hudTooltipText.includes("3D Hemodynamic Studio Stream"));
     await streamToggle.click();
     assert.match(await streamToggle.innerText(), /Stream: Paused/);
     await streamToggle.click();
@@ -178,6 +204,7 @@ async function main() {
       tableText.indexOf("Hemoglobin") < tableText.indexOf("Total Cholesterol"),
       "Expected flagged Hemoglobin row before NORMAL Total Cholesterol row"
     );
+    await maybeShot(page, "02-report-breakdown.png", true);
 
     // Verify Print Doctor Brief handler, ABDM FHIR R4 download, and Organ Panel toggle
     await page.evaluate(() => {
@@ -239,7 +266,7 @@ async function main() {
     // Verify biomarker search filter narrows unified biomarker table and clears cleanly
     const searchInput = page.locator("#biomarker-search-input");
     await searchInput.fill("Cholesterol");
-    const filteredText = await page.locator("main").innerText();
+    const filteredText = await page.locator("table").innerText();
     assert.ok(filteredText.includes("Total Cholesterol"));
     assert.ok(!filteredText.includes("ALT (SGPT)"));
     await searchInput.fill("");
@@ -285,6 +312,7 @@ async function main() {
     for (const d of ["2025-11-15", "2026-05-15", "2026-11-15"]) {
       assert.ok(hbChartText.includes(d), `Missing ${d} on hemoglobin Recharts XAxis`);
     }
+    await maybeShot(page, "03-trend-tracker.png", true);
 
     await biomarkerSelect.selectOption("vitamin_d");
     await page.getByRole("heading", { name: "Vitamin D (25-OH)" }).waitFor({ timeout: 10000 });
@@ -294,8 +322,47 @@ async function main() {
       assert.ok(vitDChartText.includes(d), `Missing ${d} on vitamin_d Recharts XAxis`);
     }
 
+    // Verify @media print hides .no-print controls cleanly
+    await page.emulateMedia({ media: "print" });
+    const noPrintVisible = await page.locator("header").evaluate((el) => getComputedStyle(el).display !== "none");
+    assert.equal(noPrintVisible, false, "Expected header (.no-print) to be hidden in print media");
+    await page.emulateMedia({ media: "screen" });
+
     // Verify jumping from Trend table back to Report Breakdown and deleting 1 report cleanly
     await page.getByRole("button", { name: "View Report" }).first().click();
+    await page.locator("#report-selector").waitFor({ timeout: 10000 });
+
+    // Verify zero horizontal overflow at desktop (1280x900) and mobile (390x844) across all 3 tabs
+    const desktopOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    assert.equal(desktopOverflow, false, "Unexpected horizontal overflow at desktop viewport");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileBreakdownOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    assert.equal(mobileBreakdownOverflow, false, "Unexpected horizontal overflow on breakdown at 390px mobile viewport");
+    await maybeShot(page, "04-mobile-breakdown.png", false);
+
+    await page.getByRole("tab", { name: /Trend Tracker/i }).click();
+    await page.waitForTimeout(150);
+    const mobileTrendOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    assert.equal(mobileTrendOverflow, false, "Unexpected horizontal overflow on trend tracker at 390px mobile viewport");
+
+    await page.getByRole("tab", { name: /Upload Report/i }).click();
+    await page.waitForTimeout(150);
+    const mobileUploadOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    assert.equal(mobileUploadOverflow, false, "Unexpected horizontal overflow on upload hero at 390px mobile viewport");
+    await maybeShot(page, "05-mobile-upload.png", false);
+
+    // Return to desktop breakdown for deletion check
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByRole("tab", { name: /Report Breakdown/i }).click();
     await page.locator("#report-selector").waitFor({ timeout: 10000 });
     await page.getByRole("button", { name: "Delete Report" }).click();
     await page.getByRole("button", { name: "Confirm Delete" }).click();
@@ -304,22 +371,22 @@ async function main() {
       { timeout: 10000 }
     );
 
-    // Verify zero horizontal overflow at both desktop (1280x900) and mobile (390x844) viewports
-    const desktopOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth + 1
-    );
-    assert.equal(desktopOverflow, false, "Unexpected horizontal overflow at desktop viewport");
-    await page.setViewportSize({ width: 390, height: 844 });
-    const mobileOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth + 1
-    );
-    assert.equal(mobileOverflow, false, "Unexpected horizontal overflow at 390px mobile viewport");
+    // Verify reduced-motion preference loads cleanly with zero errors
+    const rmContext = await browser.newContext({
+      viewport: { width: 1280, height: 900 },
+      reducedMotion: "reduce",
+    });
+    const rmPage = await rmContext.newPage();
+    rmPage.on("pageerror", (err) => pageErrors.push(err.message));
+    await rmPage.goto(FRONTEND_URL, { waitUntil: "networkidle" });
+    await rmPage.locator('[data-testid="blood-stream-3d"]').waitFor({ timeout: 10000 });
+    await rmContext.close();
 
     assert.deepEqual(pageErrors, [], `Uncaught page errors: ${pageErrors.join("; ")}`);
     assert.deepEqual(consoleErrors, [], `Browser console errors: ${consoleErrors.join("; ")}`);
     assert.deepEqual(failedResponses, [], `Failed HTTP responses: ${failedResponses.join("; ")}`);
 
-    console.log("PLAYWRIGHT_E2E_PASSED: All 4 fixtures, breakdown assertions, and trend charts verified.");
+    console.log("PLAYWRIGHT_E2E_PASSED: All 4 fixtures, breakdown assertions, print, mobile, reduced-motion, and trend charts verified.");
   } finally {
     await browser.close();
   }

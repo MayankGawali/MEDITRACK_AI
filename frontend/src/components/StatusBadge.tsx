@@ -2,28 +2,51 @@
 
 import type { BiomarkerStatus } from "@/lib/types";
 
-const STATUS_STYLES: Record<BiomarkerStatus, string> = {
-  CRITICAL:
-    "bg-[#450A0A]/85 text-[#FCA5A5] border-[#991B1B] font-semibold print:bg-[#FEF2F2] print:text-[#DC2626] print:border-[#FECACA]",
-  HIGH:
-    "bg-[#451A03]/80 text-[#FCD34D] border-[#92400E] font-semibold print:bg-[#FFFBEB] print:text-[#D97706] print:border-[#FDE68A]",
-  LOW:
-    "bg-[#172554]/80 text-[#93C5FD] border-[#1E40AF] font-semibold print:bg-[#EFF6FF] print:text-[#2563EB] print:border-[#BFDBFE]",
-  BORDERLINE:
-    "bg-[#422006]/80 text-[#FDE68A] border-[#854D0E] font-semibold print:bg-[#FFFBEB] print:text-[#B45309] print:border-[#FDE68A]",
-  NORMAL:
-    "bg-[#052E16]/80 text-[#86EFAC] border-[#166534] font-medium print:bg-[#F0FDF4] print:text-[#16A34A] print:border-[#BBF7D0]",
-  UNKNOWN:
-    "bg-white/5 text-[#D4D4D8] border-white/15 font-medium print:bg-[#F9FAFB] print:text-[#6B7280] print:border-[#E5E5E5]",
+interface StatusConfig {
+  badge: string;
+  dot: string | null;
+}
+
+const STATUS_STYLES: Record<BiomarkerStatus, StatusConfig> = {
+  CRITICAL: {
+    badge: "bg-[#FEF2F2] text-[#C8102E] border-[#F8B4BE] font-semibold",
+    dot: "bg-[#C8102E]",
+  },
+  HIGH: {
+    badge: "bg-[#FFF7ED] text-[#C2410C] border-[#FED7AA] font-semibold",
+    dot: "bg-[#C2410C]",
+  },
+  LOW: {
+    badge: "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE] font-semibold",
+    dot: "bg-[#1D4ED8]",
+  },
+  BORDERLINE: {
+    badge: "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A] font-semibold",
+    dot: "bg-[#B45309]",
+  },
+  NORMAL: {
+    badge: "bg-[#F0FDF4] text-[#15803D] border-[#BBF7D0] font-medium",
+    dot: null,
+  },
+  UNKNOWN: {
+    badge: "bg-[#F1F5F9] text-[#475569] border-[#CBD5E1] font-medium",
+    dot: null,
+  },
 };
 
 export function StatusBadge({ status }: { status: BiomarkerStatus }) {
-  const style = STATUS_STYLES[status] ?? STATUS_STYLES.UNKNOWN;
+  const config = STATUS_STYLES[status] ?? STATUS_STYLES.UNKNOWN;
   return (
     <span
-      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] leading-4 tracking-wide ${style}`}
+      className={`status-badge inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] leading-4 tracking-wide ${config.badge}`}
     >
-      {status}
+      {config.dot && (
+        <span
+          aria-hidden="true"
+          className={`status-dot h-1.5 w-1.5 shrink-0 rounded-full ${config.dot}`}
+        />
+      )}
+      <span>{status}</span>
     </span>
   );
 }

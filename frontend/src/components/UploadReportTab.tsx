@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, ArrowRight, FileText, Upload } from "lucide-react";
 import { fetchLlmHealth, uploadReport } from "@/lib/api";
 import type { LlmHealthStatus, ReportDetail } from "@/lib/types";
 
@@ -8,7 +9,7 @@ const ACCEPTED_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png"];
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 interface UploadReportTabProps {
-  onUploadSuccess: (report: ReportDetail) => void;
+  onUploadSuccess: (report: ReportDetail, durationSec?: number) => void;
   onAnalyzingChange?: (analyzing: boolean) => void;
 }
 
@@ -85,19 +86,19 @@ export function UploadReportTab({
     validateAndSelectFile(file);
   }
 
-  function handleDragOver(event: React.DragEvent<HTMLDivElement>) {
+  function handleDragOver(event: React.DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     event.stopPropagation();
     if (!isDragging) setIsDragging(true);
   }
 
-  function handleDragLeave(event: React.DragEvent<HTMLDivElement>) {
+  function handleDragLeave(event: React.DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     event.stopPropagation();
     setIsDragging(false);
   }
 
-  function handleDrop(event: React.DragEvent<HTMLDivElement>) {
+  function handleDrop(event: React.DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     event.stopPropagation();
     setIsDragging(false);
@@ -129,13 +130,15 @@ export function UploadReportTab({
 
     setIsUploading(true);
     onAnalyzingChange?.(true);
+    const t0 = performance.now();
     try {
       const report = await uploadReport(selectedFile, consent);
+      const durationSec = Number(((performance.now() - t0) / 1000).toFixed(1));
       setSelectedFile(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
-      onUploadSuccess(report);
+      onUploadSuccess(report, durationSec);
     } catch (error) {
       setErrorMessage(
         error instanceof Error
@@ -153,25 +156,32 @@ export function UploadReportTab({
     void runUpload();
   }
 
+  const quietStatusLine =
+    selectedFile && !consent
+      ? "Confirm privacy consent to continue."
+      : llmHealth?.mock_ai
+      ? "Offline mock mode active"
+      : "PII scrubbed locally before extraction";
+
   return (
-    <section aria-labelledby="upload-heading" className="mx-auto max-w-2xl">
-      <div className="rounded-xl border border-white/10 bg-[#0F0B0E]/88 p-6 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
-        <div className="mb-6">
+    <section
+      aria-labelledby="upload-heading"
+      className="animate-enter mx-auto max-w-2xl"
+    >
+      <div className="rounded-2xl border border-[#E5E5E5] bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-7">
+        <div className="mb-5">
           <h2
             id="upload-heading"
-            className="text-2xl font-bold tracking-tight text-[#F8FAFC]"
+            className="font-display text-2xl font-bold tracking-tight text-[#0F172A]"
           >
-            Upload Lab Report
+            Analyze Lab Document
           </h2>
-          <p className="mt-1 text-sm text-[#A1A1AA]">
-            Add a digital PDF or scan (.pdf, .jpg, .jpeg, .png, max 10 MB).
-            Ranges and status flags are evaluated deterministically in Python.
-          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div
-            role="button"
+          <label
+            id="upload-dropzone"
+            htmlFor="report-file-input"
             tabIndex={0}
             aria-disabled={isUploading}
             onDragOver={handleDragOver}
@@ -179,8 +189,8 @@ export function UploadReportTab({
             onDrop={(e) => {
               if (!isUploading) handleDrop(e);
             }}
-            onClick={() => {
-              if (!isUploading) fileInputRef.current?.click();
+            onClick={(e) => {
+              if (isUploading) e.preventDefault();
             }}
             onKeyDown={(e) => {
               if (!isUploading && (e.key === "Enter" || e.key === " ")) {
@@ -188,12 +198,12 @@ export function UploadReportTab({
                 fileInputRef.current?.click();
               }
             }}
-            className={`flex flex-col items-start justify-center rounded-xl border border-dashed px-6 py-8 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+            className={`flex flex-col items-start justify-center rounded-lg border border-dashed px-5 py-6 transition-all duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] ${
               isUploading
-                ? "cursor-wait border-white/10 bg-[#090608]/60 opacity-60"
+                ? "cursor-wait border-[#E5E5E5] bg-[#FAFAFA] opacity-60"
                 : isDragging
-                ? "cursor-pointer border-rose-400/60 bg-[#1B1318]/90"
-                : "cursor-pointer border-white/20 bg-[#090608]/65 hover:border-white/40 hover:bg-[#140E12]/80"
+                ? "cursor-pointer border-[#0F766E] bg-[#F0FDFA]"
+                : "cursor-pointer border-[#475569]/35 bg-[#FAFAFA] hover:border-[#0F766E] hover:bg-white"
             }`}
           >
             <input
@@ -202,65 +212,56 @@ export function UploadReportTab({
               type="file"
               accept=".pdf,.jpg,.jpeg,.png"
               onChange={handleFileChange}
-              onClick={(e) => e.stopPropagation()}
               aria-label="Upload lab report file"
               className="sr-only"
             />
-            <div className="flex items-center gap-3">
-              <svg
-                className="h-5 w-5 shrink-0 text-[#A1A1AA]"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth={1.6}
-                stroke="currentColor"
+            <span className="flex items-center gap-3.5">
+              <Upload
+                className="h-5 w-5 shrink-0 text-[#0F766E]"
                 aria-hidden="true"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5"
-                />
-              </svg>
-              <div>
-                <label
-                  htmlFor="report-file-input"
-                  onClick={(e) => e.stopPropagation()}
-                  className="cursor-pointer text-sm font-medium text-[#F8FAFC]"
-                >
+              />
+              <span>
+                <span className="block text-sm font-semibold text-[#0F172A]">
                   Select a file{" "}
-                  <span className="font-normal text-[#A1A1AA]">
+                  <span className="font-normal text-[#475569]">
                     or drag and drop here
                   </span>
-                </label>
-                <p className="mt-0.5 text-xs text-[#A1A1AA]">
-                  PDF, JPG, JPEG, PNG up to 10 MB
-                </p>
-              </div>
-            </div>
-          </div>
+                </span>
+                <span className="mt-0.5 block text-xs text-[#475569]">
+                  PDF, JPG, JPEG, or PNG up to 10 MB
+                </span>
+              </span>
+            </span>
+          </label>
 
           {selectedFile && (
-            <div className="flex items-center justify-between border-t border-white/10 pt-4 text-sm">
-              <div className="min-w-0 pr-3">
-                <p className="truncate font-medium text-[#F8FAFC]">
-                  {selectedFile.name}
-                </p>
-                <p className="font-mono text-xs text-[#A1A1AA] tabular-nums">
-                  {formatBytes(selectedFile.size)}
-                </p>
+            <div className="flex items-center justify-between gap-3 border-t border-[#E5E5E5] pt-4 text-sm">
+              <div className="flex min-w-0 items-center gap-3">
+                <FileText
+                  className="h-4 w-4 shrink-0 text-[#0F766E]"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-[#0F172A]">
+                    {selectedFile.name}
+                  </p>
+                  <p className="font-mono text-xs text-[#475569] tabular-nums">
+                    {formatBytes(selectedFile.size)}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={handleClearFile}
                 disabled={isUploading}
-                className="shrink-0 rounded-lg border border-white/15 bg-[#090608]/80 px-3 py-1.5 text-xs font-medium text-[#F8FAFC] transition hover:border-white/30 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50"
+                className="shrink-0 rounded-xl border border-[#E5E5E5] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] transition-all duration-150 ease-out hover:bg-[#FAFAFA] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] disabled:opacity-50"
               >
                 Remove
               </button>
             </div>
           )}
 
-          <div className="border-t border-white/10 pt-4">
+          <div className="border-t border-[#E5E5E5] pt-4">
             <label
               htmlFor="cloud-consent-checkbox"
               className="flex cursor-pointer items-start gap-3"
@@ -274,17 +275,16 @@ export function UploadReportTab({
                   if (e.target.checked) setErrorMessage(null);
                 }}
                 disabled={isUploading}
-                className="mt-0.5 h-4 w-4 rounded border-white/25 bg-[#090608] accent-[#E11D48] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="mt-0.5 h-4 w-4 rounded border-[#E5E5E5] accent-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
               />
-              <span className="text-sm leading-5 text-[#A1A1AA]">
-                <strong className="font-medium text-[#F8FAFC]">
+              <span className="text-sm leading-5 text-[#475569]">
+                <strong className="font-semibold text-[#0F172A]">
                   Privacy consent:
                 </strong>{" "}
-                Patient names, phones, emails, and IDs (or the top 15% header on
-                scans) are stripped locally before de-identified data is sent
-                sequentially to Groq, Gemini, or OpenRouter AI. Raw uploaded files
-                are deleted immediately after extraction. Outputs are educational
-                only.
+                Patient names, contact numbers, IDs, and scan headers are
+                removed locally before de-identified text is sent to cloud AI
+                for extraction. Uploaded files are deleted immediately after
+                processing, and outputs are educational only.
               </span>
             </label>
           </div>
@@ -292,14 +292,20 @@ export function UploadReportTab({
           {errorMessage && (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#991B1B] bg-[#450A0A]/80 px-4 py-3 text-sm text-[#FCA5A5]"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]"
             >
-              <span>{errorMessage}</span>
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{errorMessage}</span>
+              </div>
               {selectedFile && consent && !isUploading && (
                 <button
                   type="button"
                   onClick={() => void runUpload()}
-                  className="rounded-md border border-[#991B1B] bg-[#090608] px-2.5 py-1 text-xs font-medium text-[#FCA5A5] hover:bg-[#450A0A]"
+                  className="rounded-xl border border-[#FECACA] bg-white px-3 py-1.5 text-xs font-semibold text-[#B91C1C] transition-all duration-150 ease-out hover:bg-[#FEF2F2] active:scale-[0.98]"
                 >
                   Retry
                 </button>
@@ -311,62 +317,42 @@ export function UploadReportTab({
             <div
               role="status"
               aria-live="polite"
-              className="space-y-2.5 border-t border-white/10 pt-4"
+              className="space-y-3 border-t border-[#E5E5E5] pt-4"
             >
-              <p className="text-xs font-medium text-[#F8FAFC]">
-                Extracting biomarkers &amp; checking deterministic ranges...
+              <p className="text-xs font-medium text-[#0F766E]">
+                Extracting biomarkers and checking deterministic reference
+                ranges...
               </p>
-              <div className="space-y-2">
-                <div className="h-3 w-3/4 animate-pulse rounded bg-white/10" />
-                <div className="h-3 w-1/2 animate-pulse rounded bg-white/10" />
+              <div className="grid grid-cols-3 gap-3">
+                <div className="skeleton-shimmer h-12 rounded-lg" />
+                <div className="skeleton-shimmer h-12 rounded-lg" />
+                <div className="skeleton-shimmer h-12 rounded-lg" />
+              </div>
+              <div className="space-y-2 pt-1">
+                <div className="skeleton-shimmer h-3.5 w-2/5 rounded" />
+                <div className="skeleton-shimmer h-3.5 w-full rounded" />
+                <div className="skeleton-shimmer h-3.5 w-4/5 rounded" />
               </div>
             </div>
           )}
 
-          <div className="flex flex-col gap-3 border-t border-white/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1">
-              <p className="text-xs text-[#A1A1AA]">
-                {selectedFile && !consent
-                  ? "Confirm privacy consent to continue."
-                  : "Local API at http://localhost:8000"}
-              </p>
-              {llmHealth && (
-                <div className="flex flex-wrap items-center gap-3 text-xs text-[#A1A1AA]">
-                  <span>Providers:</span>
-                  {(
-                    [
-                      ["Groq", llmHealth.groq],
-                      ["Gemini", llmHealth.gemini],
-                      ["OpenRouter", llmHealth.openrouter],
-                    ] as const
-                  ).map(([label, ready]) => (
-                    <span
-                      key={label}
-                      className="inline-flex items-center gap-1.5 text-[#D4D4D8]"
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          ready ? "bg-[#4ADE80]" : "bg-[#52525B]"
-                        }`}
-                      />
-                      {label}
-                    </span>
-                  ))}
-                  {llmHealth.mock_ai && (
-                    <span className="font-mono text-[11px] text-[#FCD34D]">
-                      MOCK_AI
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
+          <div className="flex flex-col gap-3 border-t border-[#E5E5E5] pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-[#475569]">{quietStatusLine}</p>
 
             <button
               type="submit"
               disabled={!selectedFile || !consent || isUploading}
-              className="inline-flex items-center justify-center rounded-lg bg-[#F8FAFC] px-4 py-2.5 text-sm font-semibold text-[#090608] transition hover:bg-[#E4E4E7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-[#71717A]"
+              className="group inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-5 text-sm font-semibold text-white transition-all duration-150 ease-out hover:bg-[#0D655E] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] disabled:cursor-not-allowed disabled:bg-[#E5E5E5] disabled:text-[#475569]"
             >
-              {isUploading ? "Extracting biomarkers..." : "Analyze Lab Report"}
+              <span>
+                {isUploading ? "Extracting biomarkers..." : "Analyze Lab Report"}
+              </span>
+              {!isUploading && (
+                <ArrowRight
+                  className="h-4 w-4 transition-transform duration-150 ease-out group-hover:translate-x-1"
+                  aria-hidden="true"
+                />
+              )}
             </button>
           </div>
         </form>

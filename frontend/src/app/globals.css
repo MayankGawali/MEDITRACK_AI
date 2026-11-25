@@ -1,29 +1,100 @@
 @import "tailwindcss";
 
 :root {
-  --background: #090608;
-  --foreground: #f8fafc;
-  --surface: rgba(15, 11, 14, 0.88);
-  --border: rgba(255, 255, 255, 0.1);
-  --muted-border: rgba(255, 255, 255, 0.06);
-  --text-secondary: #a1a1aa;
+  --background: #fafafa;
+  --foreground: #0f172a;
+  --surface: #ffffff;
+  --border: #e5e5e5;
+  --accent-teal: #0f766e;
+  --accent-crimson: #c8102e;
+  --font-display: "Inter Tight", system-ui, -apple-system, sans-serif;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --color-surface: var(--surface);
+  --color-border: var(--border);
+  --font-display: "Inter Tight", system-ui, -apple-system, sans-serif;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer utilities {
+  .font-display {
+    font-family: var(--font-display);
+  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-family: var(--font-sans);
+}
+
+::selection {
+  background: rgba(15, 118, 110, 0.14);
+  color: #0f172a;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes meditrack-enter {
+  from {
+    opacity: 0.72;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-enter {
+  animation: meditrack-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes meditrack-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #f3f4f6 0%, #fafafa 50%, #f3f4f6 100%);
+  background-size: 200% 100%;
+  animation: meditrack-shimmer 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-enter {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .skeleton-shimmer {
+    animation: none !important;
+    background: #f3f4f6 !important;
+  }
 }
 
 @media print {
@@ -31,18 +102,68 @@ body {
     margin: 12mm;
   }
 
+  *,
+  *::before,
+  *::after {
+    background: transparent !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
   html,
   body {
     background: #ffffff !important;
-    color: #111111 !important;
+    color: #0f172a !important;
   }
 
   .no-print {
     display: none !important;
   }
 
-  .print-break-inside-avoid {
+  .print-overflow-visible,
+  .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  .print-break-inside-avoid,
+  tbody.print-atomic,
+  tr {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  table,
+  th,
+  td,
+  [class*="border"] {
+    border-color: #cbd5e1 !important;
+  }
+
+  [class*="border-l-"] {
+    border-left-color: #0f172a !important;
+  }
+
+  [class*="border-l-[3px]"] {
+    border-left-width: 3px !important;
+    border-left-style: solid !important;
+    border-left-color: #0f172a !important;
+  }
+
+  .status-badge {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #0f172a !important;
+  }
+
+  .status-dot {
+    background: #0f172a !important;
+    background-color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }
