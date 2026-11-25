@@ -5,7 +5,10 @@ import math
 import pytest
 
 from clinical_engine import (
+    ALIAS_TO_CANONICAL,
+    CANONICAL_UNITS,
     CRITICAL_THRESHOLDS,
+    DISPLAY_NAMES,
     evaluate_reading,
     normalize_analyte_name,
 )
@@ -17,13 +20,17 @@ from clinical_engine import (
         ("Hb", "hemoglobin"),
         ("Haemoglobin", "hemoglobin"),
         ("HGB", "hemoglobin"),
+        ("Haemoglobin *", "hemoglobin"),
         ("Glycosylated Hemoglobin", "hba1c"),
         ("HbA1c", "hba1c"),
         ("SGPT", "alt"),
         ("ALT", "alt"),
         ("SGPT (ALT)", "alt"),
+        ("S.G.P.T.", "alt"),
+        ("SGPT / ALT", "alt"),
         ("SGOT", "ast"),
         ("AST", "ast"),
+        ("S.G.O.T.", "ast"),
         ("25-OH Vitamin D", "vitamin_d"),
         ("Vitamin D", "vitamin_d"),
         ("Vit D", "vitamin_d"),
@@ -31,12 +38,20 @@ from clinical_engine import (
         ("Vit B12", "vitamin_b12"),
         ("Cyanocobalamin", "vitamin_b12"),
         ("Total Cholesterol", "total_cholesterol"),
+        ("Cholesterol, Total", "total_cholesterol"),
         ("LDL", "ldl"),
         ("LDL Cholesterol", "ldl"),
         ("HDL", "hdl"),
         ("HDL Cholesterol", "hdl"),
         ("Triglycerides", "triglycerides"),
+        ("Triglyceride", "triglycerides"),
+        ("VLDL", "vldl"),
+        ("VLDL Cholesterol", "vldl"),
         ("TSH", "tsh"),
+        ("Free T3", "free_t3"),
+        ("FT3", "free_t3"),
+        ("Free T4", "free_t4"),
+        ("FT4", "free_t4"),
         ("Fasting Blood Sugar", "fasting_glucose"),
         ("FBS", "fasting_glucose"),
         ("Fasting Glucose", "fasting_glucose"),
@@ -45,12 +60,83 @@ from clinical_engine import (
         ("K+", "potassium"),
         ("Platelets", "platelets"),
         ("Platelet Count", "platelets"),
+        ("WBC", "wbc"),
+        ("Total Leucocyte Count", "wbc"),
+        ("TLC", "wbc"),
+        ("RBC", "rbc"),
+        ("Red Blood Cell Count", "rbc"),
+        ("PCV", "pcv"),
+        ("Hematocrit", "pcv"),
+        ("MCV", "mcv"),
+        ("Creatinine", "creatinine"),
+        ("Serum Creatinine", "creatinine"),
+        ("S. Creatinine", "creatinine"),
+        ("Uric Acid", "uric_acid"),
+        ("Bilirubin Total", "bilirubin_total"),
+        ("Total Bilirubin", "bilirubin_total"),
+        ("Alkaline Phosphatase", "alp"),
+        ("ALP", "alp"),
+        ("Alk Phos", "alp"),
     ],
 )
 def test_alias_normalization(raw_name: str, expected_key: str) -> None:
     canonical, display = normalize_analyte_name(raw_name)
     assert canonical == expected_key
     assert display
+
+
+def test_canonical_registry_completeness() -> None:
+    for canonical in set(ALIAS_TO_CANONICAL.values()):
+        assert canonical in DISPLAY_NAMES
+        assert canonical in CANONICAL_UNITS
+
+
+def test_extended_indian_lab_units_and_conversions() -> None:
+    # WBC: 10^3/uL -> /uL (* 1000), and cells/cu.mm -> /uL (* 1)
+    wbc_k = evaluate_reading("Total Leucocyte Count (TLC)", 7.2, "10^3/uL", ref_min=4.0, ref_max=11.0)
+    assert wbc_k.unit == "/uL"
+    assert wbc_k.value == pytest.approx(7200.0)
+    assert wbc_k.status == "NORMAL"
+
+    wbc_cumm = evaluate_reading("WBC", 12500.0, "cells/cu.mm", ref_min=4000.0, ref_max=11000.0)
+    assert wbc_cumm.unit == "/uL"
+    assert wbc_cumm.status == "HIGH"
+
+    # RBC: million/cu.mm & 10⁶/µL -> 10^6/uL
+    rbc = evaluate_reading("RBC", 4.8, "mill/cu.mm", ref_min=4.5, ref_max=5.9)
+    assert rbc.unit == "10^6/uL"
+    assert rbc.status == "NORMAL"
+
+    rbc_uni = evaluate_reading("RBC Count", 4.9, "10\u2076/\u00b5L", ref_min=4.5, ref_max=5.9)
+    assert rbc_uni.unit == "10^6/uL"
+    assert rbc_uni.status == "NORMAL"
+
+    # PCV L/L -> % (* 100)
+    pcv = evaluate_reading("PCV", 0.34, "L/L", ref_min=0.38, ref_max=0.50)
+    assert pcv.unit == "%"
+    assert pcv.value == pytest.approx(34.0)
+    assert pcv.status == "LOW"
+
+    # Serum Creatinine: umol/L -> mg/dL
+    creat = evaluate_reading("Serum Creatinine", 106.08, "umol/L", ref_min=62.0, ref_max=115.0)
+    assert creat.unit == "mg/dL"
+    assert creat.value == pytest.approx(1.19997696)
+    assert creat.status == "NORMAL"
+
+    # Bilirubin Total: umol/L -> mg/dL
+    bili = evaluate_reading("Bilirubin Total", 25.0, "umol/L", ref_min=3.4, ref_max=20.5)
+    assert bili.unit == "mg/dL"
+    assert bili.status == "HIGH"
+
+    # Free T4: pmol/L -> ng/dL
+    ft4 = evaluate_reading("Free T4", 18.0, "pmol/L", ref_min=12.0, ref_max=22.0)
+    assert ft4.unit == "ng/dL"
+    assert ft4.status == "NORMAL"
+
+    # VLDL Cholesterol: mmol/L -> mg/dL
+    vldl = evaluate_reading("VLDL", 0.7, "mmol/L", ref_min=None, ref_max=0.8)
+    assert vldl.unit == "mg/dL"
+    assert vldl.status == "NORMAL"
 
 
 def test_unit_conversions_and_bounds() -> None:

@@ -1,4 +1,9 @@
-import type { ReportDetail, ReportSummary, TrendResponse } from "./types";
+import type {
+  DeleteReportResponse,
+  ReportDetail,
+  ReportSummary,
+  TrendResponse,
+} from "./types";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "http://localhost:8000";
@@ -15,6 +20,22 @@ async function parseErrorMessage(response: Response): Promise<string> {
   return `Request failed with status ${response.status}${response.statusText ? ` (${response.statusText})` : ""}`;
 }
 
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch {
+    throw new Error(
+      `Unable to connect to MediTrack backend at ${API_BASE_URL}. Please ensure the API server is running.`
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response));
+  }
+  return (await response.json()) as T;
+}
+
 export async function uploadReport(
   file: File,
   consent: boolean
@@ -23,51 +44,42 @@ export async function uploadReport(
   formData.append("file", file);
   formData.append("consent", consent ? "true" : "false");
 
-  const response = await fetch(`${API_BASE_URL}/api/reports/upload`, {
+  return requestJson<ReportDetail>(`${API_BASE_URL}/api/reports/upload`, {
     method: "POST",
     body: formData,
   });
-
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
-  return (await response.json()) as ReportDetail;
 }
 
 export async function fetchReports(): Promise<ReportSummary[]> {
-  const response = await fetch(`${API_BASE_URL}/api/reports`, {
+  return requestJson<ReportSummary[]>(`${API_BASE_URL}/api/reports`, {
     cache: "no-store",
   });
-
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
-  return (await response.json()) as ReportSummary[];
 }
 
 export async function fetchReportDetail(
   reportId: number
 ): Promise<ReportDetail> {
-  const response = await fetch(`${API_BASE_URL}/api/reports/${reportId}`, {
+  return requestJson<ReportDetail>(`${API_BASE_URL}/api/reports/${reportId}`, {
     cache: "no-store",
   });
+}
 
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
-  return (await response.json()) as ReportDetail;
+export async function deleteReport(
+  reportId: number
+): Promise<DeleteReportResponse> {
+  return requestJson<DeleteReportResponse>(
+    `${API_BASE_URL}/api/reports/${reportId}`,
+    {
+      method: "DELETE",
+    }
+  );
 }
 
 export async function fetchTrend(
   canonicalName: string
 ): Promise<TrendResponse> {
-  const response = await fetch(
+  return requestJson<TrendResponse>(
     `${API_BASE_URL}/api/trends/${encodeURIComponent(canonicalName)}`,
     { cache: "no-store" }
   );
-
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
-  return (await response.json()) as TrendResponse;
 }

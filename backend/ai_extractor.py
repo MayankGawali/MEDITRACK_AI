@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -16,7 +17,7 @@ import pymupdf as fitz
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from clinical_engine import FLAGGED_STATUSES, EvaluatedReading, evaluate_reading
 
@@ -27,6 +28,7 @@ logger = logging.getLogger("meditrack.extractor")
 
 ALLOWED_EXTENSIONS = frozenset({".pdf", ".jpg", ".jpeg", ".png"})
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_SCAN_PAGES = 10
 SELECTABLE_TEXT_THRESHOLD = 50
 EXTRACTION_MODEL = "gemini-3.8-flash"
 EXPLANATION_MODEL = "gemini-3.5-flash-lite"
@@ -43,14 +45,24 @@ EDUCATIONAL_DISCLAIMER = (
 _PII_LINE_START_RE = re.compile(
     r"^\s*(?:"
     r"patient(?:'s)?\s*(?:name|age|sex|gender|dob|phone|mobile|email|address|contact|details|info|id)|"
+    r"pt\.?\s*(?:name|id|details)|"
+    r"(?:mr|mrs|ms|master)\.\s+[a-z]|"
     r"name|address|uhid|lab\s*id|patient\s*id|mrn|"
-    r"ref(?:erred)?\.?\s*by|age(?:\s*/\s*sex)?|sex|gender|dob|date\s*of\s*birth|"
+    r"reg(?:istration)?\.?\s*(?:no|number|id)|accession\s*(?:no|number|id)|barcode|order\s*id|visit\s*id|sample\s*id|"
+    r"bill\s*(?:no|id)|receipt\s*(?:no|id)|invoice\s*(?:no|id)|pin\s*code|"
+    r"ref(?:erred)?\.?\s*by|consultant\s*[:\-]|collection\s*(?:cent(?:re|er)|at)|collected\s*at|"
+    r"age(?:\s*/\s*(?:sex|gender))?|sex|gender|dob|date\s*of\s*birth|"
     r"phone|mobile|tel|contact|email|aadhaar|pan|passport"
     r")\b(?:\s*[:\-].*|\s+.*)?$",
     re.IGNORECASE,
 )
 _PII_INLINE_KEY_RE = re.compile(
-    r"\b(?:patient\s*name|uhid|lab\s*id|ref(?:erred)?\.?\s*by|address)\s*[:\-]",
+    r"\b(?:patient\s*name|pt\.?\s*name|uhid|mrn|lab\s*id|reg(?:istration)?\.?\s*(?:no|id)|"
+    r"order\s*id|visit\s*id|ref(?:erred)?\.?\s*by|address)\s*[:\-]\s*[^|\n;]+",
+    re.IGNORECASE,
+)
+_PRESERVE_DATE_LINE_RE = re.compile(
+    r"^\s*(?:report\s*date|sample\s*date|collected\s*(?:on|date)|tested\s*(?:on|date)|date)\b",
     re.IGNORECASE,
 )
 
@@ -63,6 +75,70 @@ _INDIAN_PHONE_RE = re.compile(
 )
 _GOV_ID_12_RE = re.compile(r"(?<!\d)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?!\d)")
 _PAN_RE = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
+
+_NON_NUMERIC_VALUE_TOKENS = frozenset({
+    "nil",
+    "absent",
+    "negative",
+    "non-reactive",
+    "nonreactive",
+    "non reactive",
+    "reactive",
+    "positive",
+    "trace",
+    "borderline",
+    "normal",
+    "na",
+    "n/a",
+    "none",
+    "nd",
+    "not detected",
+    "not done",
+    "pending",
+    "-",
+    "--",
+    "---",
+})
+
+
+def parse_numeric_value(raw: Any) -> float | None:
+    """
+    Parse a numeric biomarker measurement or bound, stripping thousands commas
+    and common lab flags (*, H, L, High, Low, Critical). Returns None for
+    qualitative text like 'Nil' or 'Borderline'.
+    """
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        return val if math.isfinite(val) else None
+    if not isinstance(raw, str):
+        return None
+
+    text = raw.strip()
+    if not text:
+        return None
+
+    lowered = re.sub(r"\s+", " ", text).lower()
+    if lowered in _NON_NUMERIC_VALUE_TOKENS:
+        return None
+
+    # Censored below/above detection limit strings in measured values cannot be scored numerically.
+    if text[0] in {"<", ">", "≤", "≥"}:
+        return None
+
+    cleaned = re.sub(r"^[*!^\s]+", "", text)
+    cleaned = re.sub(
+        r"(?:\s*[\[(]?(?:high|low|critical|borderline|abnormal|flag|[hl*!^]+)[\])]?)+\s*$",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+    cleaned = cleaned.replace(",", "")
+    if not re.fullmatch(r"[-+]?\d+(?:\.\d+)?", cleaned):
+        return None
+    val = float(cleaned)
+    return val if math.isfinite(val) else None
 
 
 class ExtractionInputError(ValueError):
@@ -89,6 +165,16 @@ class ExtractedReadingItem(BaseModel):
     unit: str = ""
     ref_min: float | None = None
     ref_max: float | None = None
+
+    @field_validator("raw_name", "unit", mode="before")
+    @classmethod
+    def _coerce_text_fields(cls, value: Any) -> str:
+        return "" if value is None else str(value).strip()
+
+    @field_validator("value", "ref_min", "ref_max", mode="before")
+    @classmethod
+    def _coerce_numeric_fields(cls, value: Any) -> float | None:
+        return parse_numeric_value(value)
 
 
 class ExtractedReportSchema(BaseModel):
@@ -147,8 +233,20 @@ def get_upload_dir() -> Path:
     return upload_dir
 
 
+def _has_valid_file_signature(ext: str, file_bytes: bytes) -> bool:
+    """Verify magic-byte signatures match the declared file extension."""
+    if ext == ".pdf":
+        # Allow optional BOM or leading whitespace before PDF header.
+        return file_bytes.lstrip(b" \t\r\n\xef\xbb\xbf").startswith(b"%PDF-")
+    if ext == ".png":
+        return file_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in {".jpg", ".jpeg"}:
+        return file_bytes.startswith(b"\xff\xd8\xff")
+    return False
+
+
 def validate_and_save_upload(filename: str | None, file_bytes: bytes) -> tuple[Path, str]:
-    """Validate extension and size, then write bytes under a safe UUID filename."""
+    """Validate extension, size, and signature, then write bytes to a temporary UUID file."""
     ext = Path(filename or "").suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise ExtractionInputError(
@@ -161,6 +259,11 @@ def validate_and_save_upload(filename: str | None, file_bytes: bytes) -> tuple[P
         raise ExtractionInputError(
             "Uploaded file exceeds the 10 MB maximum limit.",
             status_code=413,
+        )
+    if not _has_valid_file_signature(ext, file_bytes):
+        raise ExtractionInputError(
+            "Uploaded file content does not match the declared PDF or image format.",
+            status_code=400,
         )
 
     upload_dir = get_upload_dir()
@@ -177,18 +280,23 @@ def redact_pii(text: str) -> str:
     """
     Strip PII header lines and inline PII patterns before cloud dispatch.
 
-    Deletes whole lines matching Patient Name, Name, Address, UHID, Lab ID,
-    Ref By, Referred By (plus common demographic identifiers), then redacts
-    emails, Indian phone numbers, 12-digit gov IDs, and PAN strings.
+    Deletes patient demographic lines, preserves clinical date lines (scrubbing any
+    co-located inline identifiers), and redacts emails, phone numbers, Aadhaar, and PAN.
     """
     if not text:
         return ""
 
     kept_lines: list[str] = []
     for raw_line in text.splitlines():
-        if _PII_LINE_START_RE.match(raw_line) or _PII_INLINE_KEY_RE.search(raw_line):
-            continue
-        cleaned = _EMAIL_RE.sub("[REDACTED_EMAIL]", raw_line)
+        if _PRESERVE_DATE_LINE_RE.match(raw_line):
+            cleaned = _PII_INLINE_KEY_RE.sub("[REDACTED]", raw_line)
+        else:
+            if _PII_LINE_START_RE.match(raw_line):
+                continue
+            cleaned = _PII_INLINE_KEY_RE.sub("[REDACTED]", raw_line)
+            if cleaned.strip() == "[REDACTED]":
+                continue
+        cleaned = _EMAIL_RE.sub("[REDACTED_EMAIL]", cleaned)
         cleaned = _INDIAN_PHONE_RE.sub("[REDACTED_PHONE]", cleaned)
         cleaned = _GOV_ID_12_RE.sub("[REDACTED_ID]", cleaned)
         cleaned = _PAN_RE.sub("[REDACTED_ID]", cleaned)
@@ -276,7 +384,10 @@ def resolve_report_date(
 
 
 def crop_image_header(image_bytes: bytes, filetype: str) -> bytes:
-    """Crop out the top 15% header band from an uploaded image at native pixel resolution."""
+    """
+    Crop out the top 15% header band at native pixel resolution.
+    Decoding via fitz.Pixmap and re-encoding as PNG also strips EXIF metadata.
+    """
     _ = filetype  # PyMuPDF auto-detects PNG/JPEG bytes; extension is validated upfront.
     try:
         orig = fitz.Pixmap(image_bytes)
@@ -301,7 +412,7 @@ def crop_image_header(image_bytes: bytes, filetype: str) -> bytes:
 
 
 def render_pdf_pages_cropped(pdf_bytes: bytes, dpi: int = 150) -> list[bytes]:
-    """Render scanned PDF pages to PNG bytes with the top 15% header band removed."""
+    """Render up to MAX_SCAN_PAGES PDF pages to PNG bytes with the top 15% header band removed."""
     try:
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     except Exception as exc:
@@ -311,7 +422,11 @@ def render_pdf_pages_cropped(pdf_bytes: bytes, dpi: int = 150) -> list[bytes]:
     try:
         if doc.page_count < 1:
             raise ExtractionInputError("PDF document has no pages.", status_code=400)
-        for page in doc:
+        if doc.page_count > MAX_SCAN_PAGES:
+            logger.warning("PDF exceeds scan page limit; rendering first %s pages.", MAX_SCAN_PAGES)
+        for idx, page in enumerate(doc):
+            if idx >= MAX_SCAN_PAGES:
+                break
             rect = page.rect
             clip = fitz.Rect(0, rect.height * HEADER_CROP_FRACTION, rect.width, rect.height)
             pix = page.get_pixmap(clip=clip, dpi=dpi)
@@ -334,16 +449,33 @@ def extract_pdf_selectable_text(pdf_bytes: bytes) -> str:
         doc.close()
 
 
+def _extract_http_status_code(exc: Exception) -> int | None:
+    """Inspect common SDK/HTTP exception attributes for a numeric HTTP status code."""
+    code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if isinstance(code, int):
+        return code
+    response = getattr(exc, "response", None)
+    resp_code = getattr(response, "status_code", None) if response is not None else None
+    return resp_code if isinstance(resp_code, int) else None
+
+
 def _is_rate_limit_error(exc: Exception) -> bool:
     """Detect HTTP 429 / RESOURCE_EXHAUSTED exceptions from google-genai or HTTP clients."""
-    status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
-    if status_code == 429:
-        return True
-    response = getattr(exc, "response", None)
-    if response is not None and getattr(response, "status_code", None) == 429:
+    if _extract_http_status_code(exc) == 429:
         return True
     msg = str(exc).upper()
     return "429" in msg or "RESOURCE_EXHAUSTED" in msg or "RATE_LIMIT" in msg
+
+
+def _is_transient_provider_error(exc: Exception) -> bool:
+    """Detect transient retryable provider failures (HTTP 429 or 503 UNAVAILABLE spikes)."""
+    if _is_rate_limit_error(exc):
+        return True
+    status_code = _extract_http_status_code(exc)
+    if status_code in {502, 503, 504}:
+        return True
+    msg = str(exc).upper()
+    return "503" in msg or "UNAVAILABLE" in msg or "HIGH DEMAND" in msg
 
 
 def _extract_retry_after_seconds(exc: Exception) -> float | None:
@@ -374,13 +506,16 @@ def call_with_429_retry(
     jitter_max: float = 0.5,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> Any:
-    """Execute a Gemini API call with bounded exponential backoff + jitter on HTTP 429."""
+    """
+    Execute a Gemini API call with bounded exponential backoff + jitter on HTTP 429
+    or transient 503 availability spikes. Non-transient 4xx errors fail immediately.
+    """
     attempt = 0
     while True:
         try:
             return fn()
         except Exception as exc:
-            if not _is_rate_limit_error(exc) or attempt >= max_retries:
+            if not _is_transient_provider_error(exc) or attempt >= max_retries:
                 raise
             retry_after = _extract_retry_after_seconds(exc)
             if retry_after is not None:
@@ -389,7 +524,7 @@ def call_with_429_retry(
                 exp_delay = base_delay * (2**attempt)
                 delay = min(max_delay, exp_delay + random.uniform(0.0, jitter_max))
             attempt += 1
-            logger.warning("Gemini rate limit encountered; retrying attempt %s/%s.", attempt, max_retries)
+            logger.warning("Transient Gemini API error; retrying attempt %s/%s.", attempt, max_retries)
             sleep_fn(delay)
 
 
@@ -398,33 +533,117 @@ def _get_gemini_client() -> genai.Client:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key or api_key == "your_key_here":
         raise ExtractionProviderError(
-            "GEMINI_API_KEY is not configured in backend/.env.",
+            "GEMINI_API_KEY is missing or unconfigured in backend/.env. Set MOCK_AI=true for offline testing or add a valid key.",
             status_code=503,
         )
     return genai.Client(api_key=api_key)
 
 
+def _classify_provider_error(exc: Exception, default_label: str) -> ExtractionProviderError:
+    """Map provider/SDK exceptions to clean HTTP statuses and actionable messages without leaking secrets."""
+    status_code = _extract_http_status_code(exc)
+    msg = str(exc).upper()
+
+    if status_code in {401, 403} or any(
+        tok in msg for tok in ("API_KEY_INVALID", "API KEY NOT VALID", "PERMISSION_DENIED", "UNAUTHENTICATED")
+    ):
+        return ExtractionProviderError(
+            "Gemini API authentication failed. Please check GEMINI_API_KEY in backend/.env.",
+            status_code=502,
+        )
+    if _is_rate_limit_error(exc):
+        return ExtractionProviderError(
+            "Gemini API rate limit reached after retries. Please wait a moment and try again.",
+            status_code=429,
+        )
+    if status_code == 503 or "UNAVAILABLE" in msg or "HIGH DEMAND" in msg:
+        return ExtractionProviderError(
+            "Gemini cloud service is temporarily experiencing high demand. Please retry in a few seconds.",
+            status_code=503,
+        )
+    return ExtractionProviderError(default_label, status_code=502)
+
+
+def _strip_json_fences(raw_text: str) -> str:
+    """Strip markdown ```json fences if a model response includes formatting wrappers."""
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return cleaned.strip()
+
+
+def _parse_schema_response(response: Any, schema_cls: type[BaseModel]) -> Any:
+    """Parse structured Pydantic output from google-genai response.parsed or response.text."""
+    parsed = getattr(response, "parsed", None)
+    if isinstance(parsed, schema_cls):
+        return parsed
+    if isinstance(parsed, dict):
+        return schema_cls.model_validate(parsed)
+
+    raw_text = getattr(response, "text", None)
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        raise ValueError("Empty structured response from Gemini.")
+    return schema_cls.model_validate_json(_strip_json_fences(raw_text))
+
+
 def _parse_range_bounds(range_str: str) -> tuple[float | None, float | None]:
-    """Parse common reference range notations like '13.0 - 17.0', '<= 40', '>= 40'."""
+    """
+    Parse common reference range notations including '13.0 - 17.0', '4,000 - 11,000',
+    '< 200', '<= 40', '> 40', 'Desirable: < 200', and qualitative 'Nil'/'N/A'.
+    """
     cleaned = range_str.strip()
-    if not cleaned or cleaned in {"-", "N/A", "NA", "None"}:
+    if not cleaned:
         return None, None
 
+    lowered = cleaned.lower()
+    if lowered in _NON_NUMERIC_VALUE_TOKENS:
+        return None, None
+
+    num_pat = r"([-+]?\d[\d,]*(?:\.\d+)?)"
     between = re.search(
-        r"(-?\d+(?:\.\d+)?)\s*(?:-|to|–)\s*(-?\d+(?:\.\d+)?)",
+        rf"{num_pat}\s*(?:-|to|–|—)\s*{num_pat}",
         cleaned,
         re.IGNORECASE,
     )
     if between:
-        return float(between.group(1)), float(between.group(2))
+        left = parse_numeric_value(between.group(1))
+        right = parse_numeric_value(between.group(2))
+        if left is not None and right is not None:
+            return left, right
 
-    upper = re.search(r"^(?:<=|≤|<|up\s*to)\s*(-?\d+(?:\.\d+)?)", cleaned, re.IGNORECASE)
-    if upper:
-        return None, float(upper.group(1))
+    upper_direct = re.search(rf"^(?:<=|≤|<|up\s*to)\s*{num_pat}", cleaned, re.IGNORECASE)
+    if upper_direct:
+        return None, parse_numeric_value(upper_direct.group(1))
 
-    lower = re.search(r"^(?:>=|≥|>)\s*(-?\d+(?:\.\d+)?)", cleaned, re.IGNORECASE)
-    if lower:
-        return float(lower.group(1)), None
+    upper_labeled = re.search(
+        rf"(?:desirable|optimal|normal|acceptable|reference|ref\.?)[\s:\(\-]*(?:<=|≤|<|up\s*to)\s*{num_pat}",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if upper_labeled:
+        return None, parse_numeric_value(upper_labeled.group(1))
+
+    lower_direct = re.search(rf"^(?:>=|≥|>|above)\s*{num_pat}", cleaned, re.IGNORECASE)
+    if lower_direct:
+        return parse_numeric_value(lower_direct.group(1)), None
+
+    lower_labeled = re.search(
+        rf"(?:desirable|optimal|normal|acceptable|reference|ref\.?)[\s:\(\-]*(?:>=|≥|>|above)\s*{num_pat}",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if lower_labeled:
+        return parse_numeric_value(lower_labeled.group(1)), None
+
+    # Fallback when parenthetical or standalone range has a single bound like "(< 200)".
+    single_upper = re.search(rf"^\(?\s*(?:<=|≤|<)\s*{num_pat}\s*\)?$", cleaned)
+    if single_upper:
+        return None, parse_numeric_value(single_upper.group(1))
+
+    single_lower = re.search(rf"^\(?\s*(?:>=|≥|>)\s*{num_pat}\s*\)?$", cleaned)
+    if single_lower:
+        return parse_numeric_value(single_lower.group(1)), None
 
     return None, None
 
@@ -437,7 +656,7 @@ def _mock_extract_from_redacted_text(redacted_text: str) -> ExtractedReportSchem
     lab_name = "Synthetic Diagnostic Lab"
     for line in redacted_text.splitlines():
         stripped = line.strip()
-        if not stripped:
+        if not stripped or stripped.startswith("[REDACTED"):
             continue
         lab_match = re.match(r"^(?:lab(?:\s*name)?|diagnostic\s*center)\s*[:\-]\s*(.+)$", stripped, re.IGNORECASE)
         if lab_match:
@@ -450,15 +669,17 @@ def _mock_extract_from_redacted_text(redacted_text: str) -> ExtractedReportSchem
     report_date = extract_date_from_text(redacted_text)
     readings: list[ExtractedReadingItem] = []
 
+    val_pat = r"(?P<val>[-+]?\d[\d,]*(?:\.\d+)?(?:\s*[\[(]?(?:High|Low|Critical|[HL*!])[\])]?)?)"
+    unit_pat = r"(?P<unit>[A-Za-z0-9%µμ/\^\.\-]+(?:\s*/\s*[A-Za-z0-9\.\^]+)?)"
     row_pipe_re = re.compile(
-        r"^(?P<name>[^|]+?)\s*\|\s*(?P<val>-?\d+(?:\.\d+)?)\s*\|\s*(?P<unit>[^|]*?)\s*(?:\|\s*(?P<rng>[^|]*))?$"
+        rf"^(?P<name>[^|]+?)\s*\|\s*(?P<val>[^|]+?)\s*\|\s*(?P<unit>[^|]*?)\s*(?:\|\s*(?P<rng>[^|]*))?$"
     )
     row_space_re = re.compile(
-        r"^(?P<name>(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9\s()+\-\./]*?)(?:\t+|\s{2,})(?P<val>-?\d+(?:\.\d+)?)\s+(?P<unit>[A-Za-z0-9%µμ/\^\.\-]+)(?:\s+(?P<rng>.+))?$",
+        rf"^(?P<name>(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9\s()+\-\./]*?)(?:\t+|\s{{2,}}){val_pat}\s+{unit_pat}(?:\s+(?P<rng>.+))?$",
         re.IGNORECASE,
     )
     row_colon_re = re.compile(
-        r"^(?P<name>(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9\s()+\-\.]*?)\s*:\s*(?P<val>-?\d+(?:\.\d+)?)\s+(?P<unit>[A-Za-z0-9%µμ/\^\.\-]+)(?:\s*\((?P<rng>[^)]+)\))?$"
+        rf"^(?P<name>(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9\s()+\-\.,]*?)\s*:\s*{val_pat}(?:\s+{unit_pat})?(?:\s*\((?P<rng>[^)]+)\))?$"
     )
 
     skip_prefixes = (
@@ -472,6 +693,7 @@ def _mock_extract_from_redacted_text(redacted_text: str) -> ExtractedReportSchem
         "parameter",
         "biomarker",
         "synthetic test fixture",
+        "synthetic test report",
     )
 
     for raw_line in redacted_text.splitlines():
@@ -484,14 +706,17 @@ def _mock_extract_from_redacted_text(redacted_text: str) -> ExtractedReportSchem
             continue
 
         raw_name = match.group("name").strip()
-        val_str = match.group("val")
-        unit = (match.group("unit") or "").strip()
+        parsed_val = parse_numeric_value(match.group("val"))
+        if parsed_val is None or not raw_name:
+            continue
+
+        unit = (match.groupdict().get("unit") or "").strip()
         rng = (match.groupdict().get("rng") or "").strip()
         ref_min, ref_max = _parse_range_bounds(rng)
         readings.append(
             ExtractedReadingItem(
                 raw_name=raw_name,
-                value=float(val_str),
+                value=parsed_val,
                 unit=unit,
                 ref_min=ref_min,
                 ref_max=ref_max,
@@ -543,52 +768,9 @@ def _mock_extract_from_scan() -> ExtractedReportSchema:
     )
 
 
-def _extract_with_gemini_text(redacted_text: str) -> ExtractedReportSchema:
-    """Call gemini-3.8-flash on PII-redacted text with strict Pydantic response_schema."""
+def _invoke_gemini_extraction(contents: Any, *, mode_label: str) -> ExtractedReportSchema:
+    """Execute structured Gemini extraction with retry, status classification, and schema parsing."""
     client = _get_gemini_client()
-    prompt = (
-        "Extract laboratory metadata and numeric biomarker readings from this scrubbed "
-        "medical report text. Return ONLY raw measured values, raw biomarker names, "
-        "reported units, and reported reference bounds (ref_min, ref_max). "
-        "Do NOT calculate or infer clinical status.\n\n"
-        f"{redacted_text}"
-    )
-
-    def _call() -> Any:
-        return client.models.generate_content(
-            model=EXTRACTION_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=ExtractedReportSchema,
-                temperature=0.0,
-            ),
-        )
-
-    try:
-        response = call_with_429_retry(_call)
-    except ExtractionProviderError:
-        raise
-    except Exception as exc:
-        logger.error("Gemini text extraction failed: %s", type(exc).__name__)
-        raise ExtractionProviderError("Cloud report extraction failed.", status_code=502) from exc
-
-    parsed = getattr(response, "parsed", None)
-    if isinstance(parsed, ExtractedReportSchema):
-        return parsed
-    return ExtractedReportSchema.model_validate_json(response.text)
-
-
-def _extract_with_gemini_images(cropped_images: list[bytes]) -> ExtractedReportSchema:
-    """Call gemini-3.8-flash multimodal vision on header-cropped image bytes."""
-    client = _get_gemini_client()
-    contents: list[Any] = [
-        "Extract laboratory metadata and numeric biomarker readings from these header-cropped "
-        "lab report page images. Return ONLY raw biomarker names, numeric values, units, and "
-        "reference bounds (ref_min, ref_max). Do NOT compute or output clinical status."
-    ]
-    for img_bytes in cropped_images:
-        contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/png"))
 
     def _call() -> Any:
         return client.models.generate_content(
@@ -606,13 +788,41 @@ def _extract_with_gemini_images(cropped_images: list[bytes]) -> ExtractedReportS
     except ExtractionProviderError:
         raise
     except Exception as exc:
-        logger.error("Gemini vision extraction failed: %s", type(exc).__name__)
-        raise ExtractionProviderError("Cloud scan extraction failed.", status_code=502) from exc
+        logger.error("Gemini %s extraction failed: %s", mode_label, type(exc).__name__)
+        raise _classify_provider_error(exc, f"Cloud {mode_label} extraction failed.") from exc
 
-    parsed = getattr(response, "parsed", None)
-    if isinstance(parsed, ExtractedReportSchema):
-        return parsed
-    return ExtractedReportSchema.model_validate_json(response.text)
+    try:
+        return _parse_schema_response(response, ExtractedReportSchema)
+    except Exception as exc:
+        logger.error("Gemini %s structured parsing failed: %s", mode_label, type(exc).__name__)
+        raise ExtractionProviderError(
+            "Gemini returned an unreadable structured response. Please retry the upload.",
+            status_code=502,
+        ) from exc
+
+
+def _extract_with_gemini_text(redacted_text: str) -> ExtractedReportSchema:
+    """Call gemini-3.8-flash on PII-redacted text with strict Pydantic response_schema."""
+    prompt = (
+        "Extract laboratory metadata and numeric biomarker readings from this scrubbed "
+        "medical report text. Return ONLY raw measured values, raw biomarker names, "
+        "reported units, and reported reference bounds (ref_min, ref_max). "
+        "Do NOT calculate or infer clinical status.\n\n"
+        f"{redacted_text}"
+    )
+    return _invoke_gemini_extraction(prompt, mode_label="report")
+
+
+def _extract_with_gemini_images(cropped_images: list[bytes]) -> ExtractedReportSchema:
+    """Call gemini-3.8-flash multimodal vision on header-cropped image bytes."""
+    contents: list[Any] = [
+        "Extract laboratory metadata and numeric biomarker readings from these header-cropped "
+        "lab report page images. Return ONLY raw biomarker names, numeric values, units, and "
+        "reference bounds (ref_min, ref_max). Do NOT compute or output clinical status."
+    ]
+    for img_bytes in cropped_images:
+        contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/png"))
+    return _invoke_gemini_extraction(contents, mode_label="scan")
 
 
 def _mock_generate_explanations(flagged: list[tuple[int, EvaluatedReading]]) -> dict[int, tuple[str, list[str]]]:
@@ -637,17 +847,41 @@ def _mock_generate_explanations(flagged: list[tuple[int, EvaluatedReading]]) -> 
     return results
 
 
+def _parse_explanation_items_lenient(response: Any) -> list[ReadingExplanationItem]:
+    """Parse batch explanation items, salvaging valid entries if any single item is malformed."""
+    try:
+        batch = _parse_schema_response(response, BatchExplanationSchema)
+        return list(batch.items)
+    except Exception:
+        raw_text = getattr(response, "text", None)
+        if not isinstance(raw_text, str) or not raw_text.strip():
+            return []
+        try:
+            payload = json.loads(_strip_json_fences(raw_text))
+        except Exception:
+            return []
+        raw_items = payload.get("items") if isinstance(payload, dict) else payload
+        if not isinstance(raw_items, list):
+            return []
+        valid_items: list[ReadingExplanationItem] = []
+        for raw_entry in raw_items:
+            try:
+                valid_items.append(ReadingExplanationItem.model_validate(raw_entry))
+            except Exception:
+                continue
+        return valid_items
+
+
 def _generate_explanations_with_gemini(
     flagged: list[tuple[int, EvaluatedReading]],
 ) -> dict[int, tuple[str, list[str]]]:
-    """Call gemini-3.5-flash-lite ONLY for flagged readings to generate plain-language notes."""
+    """Call gemini-3.5-flash-lite ONLY for flagged readings, falling back safely per item."""
     if not flagged:
         return {}
 
     if is_mock_ai_enabled():
         return _mock_generate_explanations(flagged)
 
-    client = _get_gemini_client()
     payload = [
         {
             "index": idx,
@@ -667,35 +901,35 @@ def _generate_explanations_with_gemini(
         f"{json.dumps(payload)}"
     )
 
-    def _call() -> Any:
-        return client.models.generate_content(
-            model=EXPLANATION_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=BatchExplanationSchema,
-                temperature=0.2,
-            ),
-        )
-
     try:
+        client = _get_gemini_client()
+
+        def _call() -> Any:
+            return client.models.generate_content(
+                model=EXPLANATION_MODEL,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=BatchExplanationSchema,
+                    temperature=0.2,
+                ),
+            )
+
         response = call_with_429_retry(_call)
-        parsed = getattr(response, "parsed", None)
-        batch = (
-            parsed
-            if isinstance(parsed, BatchExplanationSchema)
-            else BatchExplanationSchema.model_validate_json(response.text)
-        )
+        items = _parse_explanation_items_lenient(response)
     except Exception as exc:
         logger.warning("Explanation generation fallback triggered: %s", type(exc).__name__)
         return _mock_generate_explanations(flagged)
 
     mapped: dict[int, tuple[str, list[str]]] = {}
-    for item in batch.items:
+    for item in items:
+        explanation_text = (item.explanation or "").strip()
+        if not explanation_text:
+            continue
         questions = [q.strip() for q in item.doctor_questions if q and q.strip()][:2]
         while len(questions) < 2:
             questions.append("Could this reading reflect normal variation, or does it warrant follow-up?")
-        mapped[item.index] = (item.explanation.strip(), questions)
+        mapped[item.index] = (explanation_text, questions)
 
     # Ensure every flagged index receives an explanation and 2 doctor questions.
     fallback = _mock_generate_explanations(flagged)
@@ -711,8 +945,9 @@ def process_uploaded_report(
     consent: bool,
 ) -> ProcessedReportResult:
     """
-    Validate, store safely, redact PII, extract biomarkers via PyMuPDF + Gemini
-    (or MOCK_AI), evaluate status strictly in Python, and explain flagged rows.
+    Validate, transiently stage, scrub PII, extract biomarkers via PyMuPDF + Gemini
+    (or MOCK_AI), evaluate status strictly in Python, explain flagged rows, and
+    immediately delete the temporary uploaded file from disk.
     """
     if not consent:
         raise ExtractionInputError(
@@ -735,6 +970,11 @@ def process_uploaded_report(
                     if is_mock_ai_enabled()
                     else _extract_with_gemini_text(redacted_text)
                 )
+                # Hybrid PDF fallback: if selectable header/footer text yielded zero readings in live mode, retry via vision crop.
+                if not extracted.readings and not is_mock_ai_enabled():
+                    logger.info("Digital PDF yielded zero readings; retrying via cropped PDF vision path.")
+                    cropped_pages = render_pdf_pages_cropped(file_bytes)
+                    extracted = _extract_with_gemini_images(cropped_pages)
             else:
                 logger.info("Processing report via scanned PDF vision path.")
                 cropped_pages = render_pdf_pages_cropped(file_bytes)
@@ -751,66 +991,65 @@ def process_uploaded_report(
                 if is_mock_ai_enabled()
                 else _extract_with_gemini_images([cropped_image])
             )
-    except Exception:
-        # Clean up orphaned file if extraction fails before persistence.
+
+        report_date, date_inferred = resolve_report_date(
+            extracted_date=extracted.report_date,
+            redacted_text=redacted_text,
+            original_filename=filename,
+        )
+        lab_name = (extracted.lab_name or "").strip() or "Unknown Lab"
+
+        evaluated_list: list[EvaluatedReading] = []
+        for item in extracted.readings:
+            if item.value is None or not item.raw_name.strip():
+                continue
+            evaluated_list.append(
+                evaluate_reading(
+                    raw_name=item.raw_name,
+                    value=float(item.value),
+                    unit=item.unit,
+                    ref_min=item.ref_min,
+                    ref_max=item.ref_max,
+                )
+            )
+
+        flagged_pairs = [
+            (idx, reading)
+            for idx, reading in enumerate(evaluated_list)
+            if reading.status in FLAGGED_STATUSES
+        ]
+        explanations = _generate_explanations_with_gemini(flagged_pairs)
+
+        processed_readings: list[ProcessedReading] = []
+        critical_alerts: list[str] = []
+
+        for idx, reading in enumerate(evaluated_list):
+            if reading.status == "CRITICAL":
+                critical_alerts.append(
+                    f"CRITICAL {reading.display_name}: {reading.value:g} {reading.unit}".strip()
+                )
+            if idx in explanations:
+                explanation_text, questions = explanations[idx]
+            else:
+                explanation_text, questions = None, []
+            processed_readings.append(
+                ProcessedReading(
+                    evaluated=reading,
+                    explanation=explanation_text,
+                    doctor_questions=questions,
+                )
+            )
+
+        return ProcessedReportResult(
+            stored_filename=stored_filename,
+            report_date=report_date,
+            date_inferred=date_inferred,
+            lab_name=lab_name,
+            disclaimer=EDUCATIONAL_DISCLAIMER,
+            critical_alerts=critical_alerts,
+            readings=processed_readings,
+        )
+    finally:
+        # Never allow uploaded sensitive medical documents to linger on disk.
         if dest_path.exists():
             dest_path.unlink(missing_ok=True)
-        raise
-
-    report_date, date_inferred = resolve_report_date(
-        extracted_date=extracted.report_date,
-        redacted_text=redacted_text,
-        original_filename=filename,
-    )
-    lab_name = (extracted.lab_name or "").strip() or "Unknown Lab"
-
-    evaluated_list: list[EvaluatedReading] = []
-    for item in extracted.readings:
-        if item.value is None or not item.raw_name.strip():
-            continue
-        evaluated_list.append(
-            evaluate_reading(
-                raw_name=item.raw_name,
-                value=float(item.value),
-                unit=item.unit,
-                ref_min=item.ref_min,
-                ref_max=item.ref_max,
-            )
-        )
-
-    flagged_pairs = [
-        (idx, reading)
-        for idx, reading in enumerate(evaluated_list)
-        if reading.status in FLAGGED_STATUSES
-    ]
-    explanations = _generate_explanations_with_gemini(flagged_pairs)
-
-    processed_readings: list[ProcessedReading] = []
-    critical_alerts: list[str] = []
-
-    for idx, reading in enumerate(evaluated_list):
-        if reading.status == "CRITICAL":
-            critical_alerts.append(
-                f"CRITICAL {reading.display_name}: {reading.value:g} {reading.unit}".strip()
-            )
-        if idx in explanations:
-            explanation_text, questions = explanations[idx]
-        else:
-            explanation_text, questions = None, []
-        processed_readings.append(
-            ProcessedReading(
-                evaluated=reading,
-                explanation=explanation_text,
-                doctor_questions=questions,
-            )
-        )
-
-    return ProcessedReportResult(
-        stored_filename=stored_filename,
-        report_date=report_date,
-        date_inferred=date_inferred,
-        lab_name=lab_name,
-        disclaimer=EDUCATIONAL_DISCLAIMER,
-        critical_alerts=critical_alerts,
-        readings=processed_readings,
-    )

@@ -218,6 +218,16 @@ async function main() {
       assert.ok(vitDChartText.includes(d), `Missing ${d} on vitamin_d Recharts XAxis`);
     }
 
+    // Verify jumping from Trend table back to Report Breakdown and deleting 1 report cleanly
+    await page.getByRole("button", { name: "View Report" }).first().click();
+    await page.locator("#report-selector").waitFor({ timeout: 10000 });
+    await page.getByRole("button", { name: "Delete Report" }).click();
+    await page.getByRole("button", { name: "Confirm Delete" }).click();
+    await page.waitForFunction(
+      () => document.querySelectorAll("#report-selector option").length === 3,
+      { timeout: 10000 }
+    );
+
     assert.deepEqual(pageErrors, [], `Uncaught page errors: ${pageErrors.join("; ")}`);
     assert.deepEqual(consoleErrors, [], `Browser console errors: ${consoleErrors.join("; ")}`);
     assert.deepEqual(failedResponses, [], `Failed HTTP responses: ${failedResponses.join("; ")}`);

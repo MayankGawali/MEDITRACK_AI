@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   FLAGGED_STATUS_SET,
   TREND_BIOMARKERS,
@@ -30,8 +31,13 @@ interface ReportBreakdownTabProps {
   reports: ReportSummary[];
   activeReport: ReportDetail | null;
   isLoading: boolean;
+  isDeleting: boolean;
   errorMessage: string | null;
+  justUploadedReportId: number | null;
+  onDismissUploadBanner: () => void;
+  onRetryLoad: () => void;
   onSelectReport: (reportId: number) => void;
+  onDeleteReport: (reportId: number) => void;
   onNavigateToUpload: () => void;
   onOpenTrend: (canonicalName: string) => void;
 }
@@ -40,29 +46,69 @@ export function ReportBreakdownTab({
   reports,
   activeReport,
   isLoading,
+  isDeleting,
   errorMessage,
+  justUploadedReportId,
+  onDismissUploadBanner,
+  onRetryLoad,
   onSelectReport,
+  onDeleteReport,
   onNavigateToUpload,
   onOpenTrend,
 }: ReportBreakdownTabProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
   if (reports.length === 0 && !activeReport && !isLoading) {
     return (
-      <section className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-        <h2 className="text-lg font-semibold text-slate-900">
-          No Lab Reports Analyzed Yet
-        </h2>
-        <p className="mt-2 text-sm text-slate-600">
-          Upload a synthetic or personal laboratory report PDF or image to view
-          normalized biomarker readings, range evaluations, and questions for
-          your clinician.
-        </p>
-        <button
-          type="button"
-          onClick={onNavigateToUpload}
-          className="mt-5 inline-flex items-center rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
-        >
-          Go to Upload Report
-        </button>
+      <section className="mx-auto max-w-2xl space-y-4">
+        {errorMessage && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          >
+            <span>{errorMessage}</span>
+            <button
+              type="button"
+              onClick={onRetryLoad}
+              className="rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-800 hover:bg-red-100"
+            >
+              Retry Connection
+            </button>
+          </div>
+        )}
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-teal-50 text-teal-700">
+            <svg
+              className="h-6 w-6"
+              fill="none"
+              viewBox="0 0 24 24"
+              strokeWidth={1.8}
+              stroke="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z"
+              />
+            </svg>
+          </div>
+          <h2 className="text-lg font-semibold text-slate-900">
+            No Lab Reports Analyzed Yet
+          </h2>
+          <p className="mt-2 text-sm text-slate-600">
+            Upload a synthetic or personal laboratory report PDF or image to view
+            normalized biomarker readings, range evaluations, and questions for
+            your clinician.
+          </p>
+          <button
+            type="button"
+            onClick={onNavigateToUpload}
+            className="mt-5 inline-flex items-center rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+          >
+            Go to Upload Report
+          </button>
+        </div>
       </section>
     );
   }
@@ -85,6 +131,9 @@ export function ReportBreakdownTab({
     }
   }
 
+  const isConfirmingCurrent =
+    activeReport !== null && confirmDeleteId === activeReport.report_id;
+
   return (
     <section aria-labelledby="breakdown-heading" className="space-y-6">
       <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center">
@@ -101,7 +150,7 @@ export function ReportBreakdownTab({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <label
             htmlFor="report-selector"
             className="text-xs font-medium uppercase tracking-wider text-slate-500"
@@ -112,11 +161,12 @@ export function ReportBreakdownTab({
             id="report-selector"
             value={activeReport?.report_id ?? ""}
             onChange={(e) => {
+              setConfirmDeleteId(null);
               const id = Number(e.target.value);
               if (!Number.isNaN(id)) onSelectReport(id);
             }}
-            disabled={isLoading || reports.length === 0}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+            disabled={isLoading || isDeleting || reports.length === 0}
+            className="w-full min-w-0 max-w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 sm:w-auto sm:max-w-md"
           >
             {reports.map((item) => (
               <option key={item.report_id} value={item.report_id}>
@@ -125,8 +175,62 @@ export function ReportBreakdownTab({
               </option>
             ))}
           </select>
+
+          {activeReport && !isConfirmingCurrent && (
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteId(activeReport.report_id)}
+              disabled={isLoading || isDeleting}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-800 disabled:opacity-50"
+            >
+              Delete Report
+            </button>
+          )}
+
+          {activeReport && isConfirmingCurrent && (
+            <div className="inline-flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDeleteId(null);
+                  onDeleteReport(activeReport.report_id);
+                }}
+                disabled={isDeleting}
+                className="rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {isDeleting ? "Deleting..." : "Confirm Delete"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteId(null)}
+                disabled={isDeleting}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
+      {activeReport && justUploadedReportId === activeReport.report_id && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900"
+        >
+          <span>
+            Report #{activeReport.report_id} extracted, evaluated deterministically,
+            and saved locally.
+          </span>
+          <button
+            type="button"
+            onClick={onDismissUploadBanner}
+            className="text-xs font-semibold text-emerald-800 hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {errorMessage && (
         <div

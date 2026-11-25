@@ -24,7 +24,7 @@ MediTrack is a local, single-user laboratory report breakdown and longitudinal b
    ```bash
    .venv/bin/uvicorn main:app --port 8000
    ```
-   SQLite tables are initialized automatically in `backend/meditrack.db`, and uploaded files are stored under UUID filenames in `backend/uploads/`.
+   SQLite tables are initialized automatically in `backend/meditrack.db` (with SQLite `WAL`, `busy_timeout`, and `foreign_keys=ON`). Uploaded files are transiently validated in `backend/uploads/` and immediately deleted after extraction completes.
 
 ### Frontend (`http://localhost:3000`)
 
@@ -70,9 +70,10 @@ Base URL: `http://localhost:8000`
 | Method | Path | Description |
 | :--- | :--- | :--- |
 | `GET` | `/health` | Liveness check (`{"status": "ok"}`). |
-| `POST` | `/api/reports/upload` | Multipart upload (`file`, `consent` boolean form field). Rejects `consent=false` with HTTP `400`, unsupported file types with `400`, and `>10 MB` files with `413`. Returns `{ report_id, report_date, date_inferred, lab_name, disclaimer, critical_alerts, readings }`. |
+| `POST` | `/api/reports/upload` | Multipart upload (`file`, `consent` boolean form field). Rejects `consent=false` with HTTP `400`, unsupported/spoofed file types with `400`, and `>10 MB` files with `413`. Returns `{ report_id, report_date, date_inferred, lab_name, disclaimer, critical_alerts, readings }`. |
 | `GET` | `/api/reports` | Lists stored reports ordered newest-first with `{ report_id, report_date, lab_name, flagged_count, critical_count }`. |
 | `GET` | `/api/reports/{report_id}` | Returns full report detail matching the upload response schema (HTTP `404` if missing). |
+| `DELETE` | `/api/reports/{report_id}` | Deletes a stored report and cascade-removes its biomarker readings (`{"deleted": true, "report_id": <id>}`, HTTP `404` if missing). |
 | `GET` | `/api/trends/{canonical_name}` | Returns `{ canonical_name, display_name, unit, points }` sorted chronologically with per-reading `{ report_id, report_date, lab_name, value, ref_min, ref_max, status }`. |
 
 ---
@@ -95,10 +96,10 @@ Generates in `backend/tests/fixtures/`:
 
 ### Test & Build Gates
 
-- **Backend `pytest`:** **48 passed** across:
-  - `backend/tests/test_clinical_engine.py` (36 tests: 31 parametrized aliases + unit conversions, critical post-conversion priority, `UNKNOWN` handling, single-sided bounds, 5% borderline edges)
-  - `backend/tests/test_ai_extractor.py` (7 tests: line + regex PII redaction, Indian dates & fallbacks, native 15% header crop, `429` retry/backoff, mocked Gemini extraction/explanation gating, low-text scanned PDF crop path)
-  - `backend/tests/test_api.py` (4 tests: consent/validation/CORS, `MOCK_AI` digital PDF & `.jpg` contracts, multi-date longitudinal per-reading trend ranges & `UNKNOWN`-unit exclusion)
+- **Backend `pytest`:** **83 passed** across:
+  - `backend/tests/test_clinical_engine.py` (67 tests: 61 parametrized Indian/international aliases covering 25 canonical biomarkers, registry completeness check, unit conversions across CBC/LFT/KFT/lipid/thyroid panels, critical post-conversion priority, `UNKNOWN` handling, single-sided bounds, 5% borderline edges)
+  - `backend/tests/test_ai_extractor.py` (10 tests: line + inline + regex PII redaction preserving dates, Indian dates & fallbacks, native 15% header crop, `429`/`503` retry/backoff, mocked Gemini extraction/explanation gating, partial explanation fallback, auth error classification, spoofed magic-byte rejection, Indian formatting quirks `< 200`, `> 40`, `4,000 - 11,000`, `10.6 L`, `Nil`/`Borderline`, multi-page PDFs)
+  - `backend/tests/test_api.py` (5 tests: consent/validation/CORS, `MOCK_AI` digital PDF & `.jpg` contracts, multi-date longitudinal per-reading trend ranges & `UNKNOWN`-unit exclusion, immediate upload file cleanup, and `DELETE /api/reports/{report_id}` cascade deletion)
   - `backend/tests/test_fixtures_pipeline.py` (1 end-to-end integration test across all 4 synthetic fixtures)
   ```bash
   cd backend && .venv/bin/pytest -v
@@ -107,16 +108,26 @@ Generates in `backend/tests/fixtures/`:
   ```bash
   cd frontend && npm run lint && npx tsc --noEmit && npm run build
   ```
-- **Headless Playwright End-to-End Verification (`frontend/e2e/verify_meditrack.mjs`):** Passed against live backend (`http://localhost:8000`, `MOCK_AI=true`, isolated temp SQLite DB) and frontend (`http://localhost:3000`), verifying:
+- **Headless Playwright End-to-End Verification (`frontend/e2e/verify_meditrack.mjs`):** Passed against live backend (`http://localhost:8000`, `MOCK_AI=true`, isolated temp SQLite DB) and production Next.js frontend (`http://localhost:3000`), verifying:
   - Explicit privacy consent gate prior to upload
   - Upload & rendering of `report_1_nov2025.pdf`, `report_2_may2026.pdf` (`BORDERLINE` ALT `54 U/L`), `report_3_nov2026.pdf`, and `report_3_scanned.jpg` (`Inferred Date`)
   - Educational disclaimer banners and doctor questions
   - Trend Tracker charts for `hemoglobin` and `vitamin_d` displaying chronological dates `2025-11-15`, `2026-05-15`, and `2026-11-15`
-  - Zero uncaught page errors, zero console errors, and zero HTTP `4xx`/`5xx` responses
+  - Navigation from Trend table `"View Report"` back to Breakdown and inline `"Delete Report"` -> `"Confirm Delete"` workflow
+  - Zero remaining files in temporary `UPLOAD_DIR`, zero uncaught page errors, zero console errors, and zero HTTP `4xx`/`5xx` responses
 
 ---
 
-## 5. Known MVP Limitations
+## 5. Audit & Hardening Summary
+
+- **Clinical & Parsing Resilience:** Expanded `clinical_engine.py` from 14 to 25 canonical analytes (`wbc`, `rbc`, `pcv`, `mcv`, `creatinine`, `uric_acid`, `bilirubin_total`, `alp`, `vldl`, `free_t3`, `free_t4`, plus dotted acronym/specimen/unit normalization such as `S.G.P.T.`, `/cu.mm`, `10⁶/µL`, `L/L`). Hardened `ai_extractor.py` to strip commas and `H`/`L`/`*` flags, gracefully skip qualitative values (`Nil`, `Borderline`), parse `< 200` / `> 40` / `Desirable: < 200` intervals, and handle multi-page PDFs.
+- **Live Gemini AI Resilience (`MOCK_AI=false`):** Unified Gemini structured extraction, added hybrid PDF vision fallback when selectable-text PDFs return zero readings, extended bounded backoff retry to transient `503` availability spikes alongside `429`, guarded malformed/empty structured responses, classified auth/rate-limit/unavailable errors clearly, and ensured partial/failed explanation calls fall back per item without failing report uploads.
+- **Security, Privacy & Cleanup:** Added file magic-byte signature validation, bounded streaming upload reads in `main.py`, inline PII scrubbing that preserves report dates on shared lines, SQLite `WAL`/`foreign_keys=ON`/`busy_timeout` pragmas, and `finally` cleanup deleting temporary uploaded raw files immediately after processing.
+- **Frontend UX & Report Management:** Added `DELETE /api/reports/{report_id}` with inline two-step delete confirmation in **Report Breakdown**, backend retry controls on connection error empty state, keyboard-accessible dropzone and live progress messaging in **Upload Report**, and **Trend Tracker** clarity upgrades (single-point reference band, dot status legend, enriched tooltip, and `"View Report"` navigation).
+
+---
+
+## 6. Known MVP Limitations
 
 1. **Single-User Local MVP:** No authentication, user accounts, or multi-tenant isolation; all reports are stored in a single local `backend/meditrack.db`.
 2. **Header Cropping Trade-off on Scans:** Cropping the top 15% of scanned PDFs/images removes standard patient demographic headers before Gemini vision calls; if a report's date is also inside that top 15% band, date resolution falls back to `YYYY-MM-DD` in the filename or today's upload date (`date_inferred = true`).

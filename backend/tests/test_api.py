@@ -93,11 +93,9 @@ def test_mock_ai_digital_pdf_upload_and_detail_contract(client: TestClient, isol
     assert resp.status_code == 200
     payload = resp.json()
 
-    # Path traversal prevented; stored safely inside isolated uploads directory
+    # Temporary raw file is deleted immediately after extraction so medical files never linger on disk.
     saved_files = list(isolated_env["upload_dir"].iterdir())
-    assert len(saved_files) == 1
-    assert saved_files[0].suffix == ".pdf"
-    assert "traversal_attempt" not in saved_files[0].name
+    assert saved_files == []
 
     assert payload["report_date"] == "2025-11-15"
     assert payload["date_inferred"] is False
@@ -243,3 +241,33 @@ def test_multi_date_longitudinal_trends_preserve_per_reading_ranges(client: Test
 
     hb_trend_after = client.get("/api/trends/hemoglobin").json()
     assert len(hb_trend_after["points"]) == 3
+
+
+def test_delete_report_cascade_and_upload_cleanup(client: TestClient, isolated_env) -> None:
+    pdf_bytes = _build_pdf_bytes([
+        "Lab Name: Deccan Clinical Lab",
+        "Report Date: 15-11-2025",
+        "Haemoglobin | 14.0 | g/dL | 13.0 - 17.0",
+        "Serum Creatinine | 1.0 | mg/dL | 0.7 - 1.3",
+    ])
+    upload_resp = client.post(
+        "/api/reports/upload",
+        files={"file": ("cleanup_test.pdf", pdf_bytes, "application/pdf")},
+        data={"consent": "true"},
+    )
+    assert upload_resp.status_code == 200
+    report_id = upload_resp.json()["report_id"]
+
+    # Raw upload deleted immediately after extraction
+    assert list(isolated_env["upload_dir"].iterdir()) == []
+
+    assert len(client.get("/api/trends/creatinine").json()["points"]) == 1
+
+    del_resp = client.delete(f"/api/reports/{report_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.json() == {"deleted": True, "report_id": report_id}
+
+    assert client.get(f"/api/reports/{report_id}").status_code == 404
+    assert client.delete(f"/api/reports/{report_id}").status_code == 404
+    assert client.get("/api/reports").json() == []
+    assert client.get("/api/trends/creatinine").json()["points"] == []

@@ -6,6 +6,7 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  ReferenceArea,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -68,31 +69,50 @@ interface CustomTooltipProps {
 
 function TrendTooltip({ active, payload, unit }: CustomTooltipProps) {
   if (!active || !payload || payload.length === 0) return null;
-  const datum = payload[0]?.payload;
+  const datum = payload.find((entry) => entry.payload)?.payload;
   if (!datum) return null;
 
+  const hasUpperOnly = datum.ref_min === null && datum.ref_max !== null;
+  const hasLowerOnly = datum.ref_min !== null && datum.ref_max === null;
+
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs shadow-lg">
+    <div className="min-w-56 rounded-xl border border-slate-200 bg-white p-3.5 text-xs shadow-lg">
       <div className="flex items-center justify-between gap-4">
         <span className="font-mono font-semibold text-slate-900">
           {datum.report_date}
         </span>
         <StatusBadge status={datum.status} />
       </div>
-      <p className="mt-1 text-slate-600">{datum.lab_name}</p>
-      <div className="mt-2 space-y-1 border-t border-slate-100 pt-2">
-        <p className="text-slate-700">
-          Value:{" "}
+      <p className="mt-1 truncate text-slate-600">{datum.lab_name}</p>
+      <div className="mt-2.5 space-y-1.5 border-t border-slate-100 pt-2">
+        <div className="flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-1.5 text-slate-600">
+            <span
+              className="inline-block h-2.5 w-2.5 rounded-full"
+              style={{
+                backgroundColor: DOT_COLOR_MAP[datum.status] ?? "#0f766e",
+              }}
+            />
+            Measured Value
+          </span>
           <span className="font-mono font-bold text-slate-900">
             {formatNumericValue(datum.value)} {unit}
           </span>
-        </p>
-        <p className="text-slate-600">
-          Lab Ref Range:{" "}
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-1.5 text-slate-600">
+            <span className="inline-block h-2.5 w-2.5 rounded-xs border border-emerald-500/70 bg-emerald-500/20" />
+            Lab Normal Band
+          </span>
           <span className="font-mono font-medium text-slate-800">
             {formatReferenceRange(datum.ref_min, datum.ref_max, unit)}
           </span>
-        </p>
+        </div>
+        {(hasUpperOnly || hasLowerOnly) && (
+          <p className="text-[11px] text-slate-400">
+            {hasUpperOnly ? "Single upper limit reported" : "Single lower limit reported"}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -102,12 +122,14 @@ interface TrendTrackerTabProps {
   selectedBiomarker: string;
   refreshVersion: number;
   onSelectBiomarker: (canonicalName: string) => void;
+  onOpenReport?: (reportId: number) => void;
 }
 
 export function TrendTrackerTab({
   selectedBiomarker,
   refreshVersion,
   onSelectBiomarker,
+  onOpenReport,
 }: TrendTrackerTabProps) {
   const [trend, setTrend] = useState<TrendResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -278,7 +300,7 @@ export function TrendTrackerTab({
                   {chartData.length === 1 ? "" : "s"}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="inline-block h-3 w-3 rounded-xs border border-emerald-500/60 bg-emerald-500/20" />
                   Per-reading reference band
@@ -286,6 +308,24 @@ export function TrendTrackerTab({
                 <span className="inline-flex items-center gap-1.5">
                   <span className="inline-block h-0.5 w-4 bg-teal-700" />
                   Measured value
+                </span>
+                <span className="inline-flex items-center gap-1 text-slate-500">
+                  <span className="inline-block h-2 w-2 rounded-full bg-emerald-600" />
+                  Normal
+                </span>
+                <span className="inline-flex items-center gap-1 text-slate-500">
+                  <span className="inline-block h-2 w-2 rounded-full bg-amber-600" />
+                  Borderline
+                </span>
+                <span className="inline-flex items-center gap-1 text-slate-500">
+                  <span className="inline-block h-2 w-2 rounded-full bg-rose-600" />
+                  High /
+                  <span className="inline-block h-2 w-2 rounded-full bg-sky-600" />
+                  Low
+                </span>
+                <span className="inline-flex items-center gap-1 text-slate-500">
+                  <span className="inline-block h-2 w-2 rounded-full bg-red-600" />
+                  Critical
                 </span>
               </div>
             </div>
@@ -318,6 +358,17 @@ export function TrendTrackerTab({
                     }
                   />
                   <Tooltip content={<TrendTooltip unit={trend.unit} />} />
+                  {chartData.length === 1 && chartData[0].ref_range && (
+                    <ReferenceArea
+                      y1={chartData[0].ref_range[0]}
+                      y2={chartData[0].ref_range[1]}
+                      fill="#10b981"
+                      fillOpacity={0.14}
+                      stroke="#10b981"
+                      strokeOpacity={0.55}
+                      strokeDasharray="4 4"
+                    />
+                  )}
                   <Area
                     type="monotone"
                     dataKey="ref_range"
@@ -364,6 +415,11 @@ export function TrendTrackerTab({
                   <th scope="col" className="px-4 py-3">
                     Status
                   </th>
+                  {onOpenReport && (
+                    <th scope="col" className="px-4 py-3 text-right">
+                      Source
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -391,6 +447,17 @@ export function TrendTrackerTab({
                     <td className="px-4 py-3">
                       <StatusBadge status={point.status} />
                     </td>
+                    {onOpenReport && (
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onOpenReport(point.report_id)}
+                          className="text-xs font-semibold text-teal-700 hover:underline"
+                        >
+                          View Report
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
 from ai_extractor import (
+    MAX_FILE_SIZE_BYTES,
     ExtractionInputError,
     ExtractionProviderError,
     process_uploaded_report,
@@ -76,6 +77,13 @@ class TrendResponseOut(BaseModel):
     points: list[TrendPointOut]
 
 
+class DeleteReportOut(BaseModel):
+    """Response payload for DELETE /api/reports/{report_id}."""
+
+    deleted: bool
+    report_id: int
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Initialize SQLite tables cleanly on server startup."""
@@ -129,6 +137,25 @@ def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+async def _read_upload_bounded(file: UploadFile) -> bytes:
+    """Read upload stream cleanly while capping memory usage just above MAX_FILE_SIZE_BYTES."""
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 1024 * 1024
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        chunks.append(chunk)
+        if total > MAX_FILE_SIZE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Uploaded file exceeds the 10 MB maximum limit.",
+            )
+    return b"".join(chunks)
+
+
 @app.post("/api/reports/upload", response_model=ReportDetailOut)
 async def upload_report(
     file: UploadFile = File(...),
@@ -142,7 +169,7 @@ async def upload_report(
             detail="Explicit user consent is required before uploading documents to cloud AI.",
         )
 
-    file_bytes = await file.read()
+    file_bytes = await _read_upload_bounded(file)
     try:
         processed = process_uploaded_report(
             filename=file.filename,
@@ -222,6 +249,17 @@ def get_report(report_id: int, db: Session = Depends(get_db)) -> ReportDetailOut
     if report is None:
         raise HTTPException(status_code=404, detail="Report not found.")
     return _serialize_report_detail(report)
+
+
+@app.delete("/api/reports/{report_id}", response_model=DeleteReportOut)
+def delete_report(report_id: int, db: Session = Depends(get_db)) -> DeleteReportOut:
+    """Delete a stored report and cascade-remove its biomarker readings."""
+    report = db.query(Report).filter(Report.id == report_id).first()
+    if report is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    db.delete(report)
+    db.commit()
+    return DeleteReportOut(deleted=True, report_id=report_id)
 
 
 @app.get("/api/trends/{canonical_name}", response_model=TrendResponseOut)

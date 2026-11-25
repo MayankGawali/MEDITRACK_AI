@@ -147,14 +147,29 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
 
         <form onSubmit={handleSubmit} className="space-y-6">
           <div
+            role="button"
+            tabIndex={0}
+            aria-disabled={isUploading}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            onClick={() => fileInputRef.current?.click()}
-            className={`relative flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 text-center transition ${
-              isDragging
-                ? "border-teal-600 bg-teal-50/70"
-                : "border-slate-300 bg-slate-50/70 hover:border-teal-500 hover:bg-teal-50/30"
+            onDrop={(e) => {
+              if (!isUploading) handleDrop(e);
+            }}
+            onClick={() => {
+              if (!isUploading) fileInputRef.current?.click();
+            }}
+            onKeyDown={(e) => {
+              if (!isUploading && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
+            className={`relative flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 text-center transition focus:outline-none focus:ring-2 focus:ring-teal-600 focus:ring-offset-2 ${
+              isUploading
+                ? "cursor-wait border-slate-200 bg-slate-100/70 opacity-75"
+                : isDragging
+                ? "cursor-pointer border-teal-600 bg-teal-50/70"
+                : "cursor-pointer border-slate-300 bg-slate-50/70 hover:border-teal-500 hover:bg-teal-50/30"
             }`}
           >
             <input
@@ -258,7 +273,18 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-4">
+          {isUploading && (
+            <div
+              role="status"
+              className="rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-xs leading-relaxed text-teal-900"
+            >
+              Scrubbing patient identifiers, extracting raw readings, and
+              computing deterministic clinical ranges. Raw temporary files are
+              deleted immediately after analysis.
+            </div>
+          )}
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-slate-500">
               {selectedFile && !consent
                 ? "Confirm privacy consent above to analyze."

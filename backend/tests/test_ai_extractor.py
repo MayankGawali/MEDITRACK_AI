@@ -309,3 +309,159 @@ def test_scanned_pdf_low_text_triggers_vision_crop_path(isolated_env) -> None:
     assert result.date_inferred is False
     assert result.lab_name == "Synthetic Scan Diagnostics"
     assert len(result.readings) == 4
+
+
+def test_indian_lab_quirks_parsing_flags_ranges_and_multipage(isolated_env) -> None:
+    # Test _parse_range_bounds across Indian lab formats
+    assert ai_extractor._parse_range_bounds("< 200") == (None, 200.0)
+    assert ai_extractor._parse_range_bounds("> 40") == (40.0, None)
+    assert ai_extractor._parse_range_bounds("Desirable: < 200") == (None, 200.0)
+    assert ai_extractor._parse_range_bounds("4,000 - 11,000") == (4000.0, 11000.0)
+    assert ai_extractor._parse_range_bounds("Nil") == (None, None)
+
+    # Test Pydantic coercion for values with *, H, L, commas, and qualitative text
+    item_flagged = ai_extractor.ExtractedReadingItem(
+        raw_name="Haemoglobin",
+        value="10.6 L",
+        unit="g/dL",
+        ref_min="13.0",
+        ref_max="17.0",
+    )
+    assert item_flagged.value == 10.6
+
+    item_comma = ai_extractor.ExtractedReadingItem(
+        raw_name="WBC",
+        value="11,400 *",
+        unit="/uL",
+        ref_min="4,000",
+        ref_max="11,000",
+    )
+    assert item_comma.value == 11400.0
+    assert item_comma.ref_min == 4000.0
+    assert item_comma.ref_max == 11000.0
+
+    item_qualitative = ai_extractor.ExtractedReadingItem(raw_name="Urine Sugar", value="Nil", unit="")
+    assert item_qualitative.value is None
+
+    # Build a multi-page PDF with flags, single-sided < 200, commas, and qualitative Nil/Borderline rows
+    doc = fitz.open()
+    p1 = doc.new_page()
+    p1.insert_text(
+        (50, 72),
+        (
+            "Lab Name: Metropolis Synthetic Diagnostics\n"
+            "Report Date: 15-11-2025 | Patient Name: Rahul Sharma | UHID: 998877\n"
+            "Pt. Name: Rahul Sharma\n"
+            "Barcode: BC-44321\n"
+            "Haemoglobin: 10.6 L g/dL (13.0 - 17.0)\n"
+            "Total Cholesterol: 185 mg/dL (< 200)\n"
+        ),
+    )
+    p2 = doc.new_page()
+    p2.insert_text(
+        (50, 72),
+        (
+            "Page 2 Continuation\n"
+            "Total Leucocyte Count | 12,400 H | /cumm | 4,000 - 11,000\n"
+            "Serum Creatinine: 1.5* mg/dL (0.7 - 1.3)\n"
+            "Urine Sugar: Nil\n"
+            "CRP Qualitative: Borderline\n"
+        ),
+    )
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    redacted = ai_extractor.redact_pii(ai_extractor.extract_pdf_selectable_text(pdf_bytes))
+    assert "Report Date: 15-11-2025" in redacted
+    assert "Rahul Sharma" not in redacted
+    assert "998877" not in redacted
+    assert "BC-44321" not in redacted
+
+    result = ai_extractor.process_uploaded_report("multipage_quirks.pdf", pdf_bytes, consent=True)
+    assert result.report_date == "2025-11-15"
+    by_key = {r.evaluated.canonical_name: r.evaluated for r in result.readings}
+    assert by_key["hemoglobin"].value == 10.6
+    assert by_key["hemoglobin"].status == "LOW"
+    assert by_key["total_cholesterol"].status == "NORMAL"
+    assert by_key["wbc"].value == 12400.0
+    assert by_key["wbc"].status == "HIGH"
+    assert by_key["creatinine"].value == 1.5
+    assert by_key["creatinine"].status == "HIGH"
+    assert "urine_sugar" not in by_key
+    assert list(isolated_env["upload_dir"].iterdir()) == []
+
+
+def test_real_gemini_503_retry_fallback_and_error_classification(
+    isolated_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MOCK_AI", "false")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fake-key-for-unit-test")
+
+    class FakeServer503Error(Exception):
+        def __init__(self):
+            super().__init__("503 UNAVAILABLE high demand")
+            self.status_code = 503
+
+    calls = 0
+
+    def transient_503():
+        nonlocal calls
+        calls += 1
+        if calls < 2:
+            raise FakeServer503Error()
+        return "recovered"
+
+    assert ai_extractor.call_with_429_retry(transient_503, jitter_max=0.0, sleep_fn=lambda _d: None) == "recovered"
+    assert calls == 2
+
+    # Partial corrupted explanation item falls back cleanly instead of crashing report upload
+    class PartialFailModels:
+        def generate_content(self, *, model: str, contents, config):
+            if model == ai_extractor.EXTRACTION_MODEL:
+                return SimpleNamespace(
+                    parsed=ai_extractor.ExtractedReportSchema(
+                        lab_name="Sahyadri Clinical Lab",
+                        report_date="2026-05-15",
+                        readings=[
+                            ai_extractor.ExtractedReadingItem(
+                                raw_name="Serum Creatinine",
+                                value="1.8 H",
+                                unit="mg/dL",
+                                ref_min=0.7,
+                                ref_max=1.3,
+                            )
+                        ],
+                    )
+                )
+            raise FakeServer503Error()
+
+    monkeypatch.setattr(ai_extractor, "_get_gemini_client", lambda: SimpleNamespace(models=PartialFailModels()))
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((50, 72), "Sahyadri Clinical Lab\nDate: 15-05-2026\nSerum Creatinine: 1.8 mg/dL (0.7 - 1.3)")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    res = ai_extractor.process_uploaded_report("creatinine.pdf", pdf_bytes, consent=True)
+    assert res.readings[0].evaluated.status == "HIGH"
+    assert res.readings[0].explanation is not None
+    assert len(res.readings[0].doctor_questions) == 2
+
+    # Auth failure produces clear 502 error message
+    class AuthFailModels:
+        def generate_content(self, **_kwargs):
+            err = Exception("403 PERMISSION_DENIED API_KEY_INVALID")
+            err.status_code = 403
+            raise err
+
+    monkeypatch.setattr(ai_extractor, "_get_gemini_client", lambda: SimpleNamespace(models=AuthFailModels()))
+    with pytest.raises(ai_extractor.ExtractionProviderError) as exc_info:
+        ai_extractor.process_uploaded_report("creatinine.pdf", pdf_bytes, consent=True)
+    assert "authentication failed" in str(exc_info.value).lower()
+    assert list(isolated_env["upload_dir"].iterdir()) == []
+
+
+def test_spoofed_magic_bytes_rejected(isolated_env) -> None:
+    with pytest.raises(ai_extractor.ExtractionInputError) as exc_info:
+        ai_extractor.validate_and_save_upload("fake.pdf", b"not actually a pdf payload")
+    assert exc_info.value.status_code == 400
