@@ -9,6 +9,7 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 interface UploadReportTabProps {
   onUploadSuccess: (report: ReportDetail) => void;
+  onAnalyzingChange?: (analyzing: boolean) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -17,7 +18,10 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
+export function UploadReportTab({
+  onUploadSuccess,
+  onAnalyzingChange,
+}: UploadReportTabProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [consent, setConsent] = useState(false);
@@ -124,6 +128,7 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
     }
 
     setIsUploading(true);
+    onAnalyzingChange?.(true);
     try {
       const report = await uploadReport(selectedFile, consent);
       setSelectedFile(null);
@@ -139,6 +144,7 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
       );
     } finally {
       setIsUploading(false);
+      onAnalyzingChange?.(false);
     }
   }
 
@@ -149,15 +155,15 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
 
   return (
     <section aria-labelledby="upload-heading" className="mx-auto max-w-2xl">
-      <div className="rounded-xl border border-[#E5E5E5] bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+      <div className="rounded-xl border border-white/10 bg-[#0F0B0E]/88 p-6 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
         <div className="mb-6">
           <h2
             id="upload-heading"
-            className="text-2xl font-bold tracking-tight text-[#111111]"
+            className="text-2xl font-bold tracking-tight text-[#F8FAFC]"
           >
             Upload Lab Report
           </h2>
-          <p className="mt-1 text-sm text-[#6B7280]">
+          <p className="mt-1 text-sm text-[#A1A1AA]">
             Add a digital PDF or scan (.pdf, .jpg, .jpeg, .png, max 10 MB).
             Ranges and status flags are evaluated deterministically in Python.
           </p>
@@ -182,12 +188,12 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
                 fileInputRef.current?.click();
               }
             }}
-            className={`flex flex-col items-start justify-center rounded-xl border border-dashed px-6 py-8 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
+            className={`flex flex-col items-start justify-center rounded-xl border border-dashed px-6 py-8 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
               isUploading
-                ? "cursor-wait border-[#E5E5E5] bg-[#FAFAFA] opacity-60"
+                ? "cursor-wait border-white/10 bg-[#090608]/60 opacity-60"
                 : isDragging
-                ? "cursor-pointer border-[#111111] bg-white"
-                : "cursor-pointer border-[#D1D5DB] bg-[#FAFAFA] hover:border-[#111111] hover:bg-white"
+                ? "cursor-pointer border-rose-400/60 bg-[#1B1318]/90"
+                : "cursor-pointer border-white/20 bg-[#090608]/65 hover:border-white/40 hover:bg-[#140E12]/80"
             }`}
           >
             <input
@@ -202,7 +208,7 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
             />
             <div className="flex items-center gap-3">
               <svg
-                className="h-5 w-5 shrink-0 text-[#6B7280]"
+                className="h-5 w-5 shrink-0 text-[#A1A1AA]"
                 fill="none"
                 viewBox="0 0 24 24"
                 strokeWidth={1.6}
@@ -219,14 +225,14 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
                 <label
                   htmlFor="report-file-input"
                   onClick={(e) => e.stopPropagation()}
-                  className="cursor-pointer text-sm font-medium text-[#111111]"
+                  className="cursor-pointer text-sm font-medium text-[#F8FAFC]"
                 >
                   Select a file{" "}
-                  <span className="font-normal text-[#6B7280]">
+                  <span className="font-normal text-[#A1A1AA]">
                     or drag and drop here
                   </span>
                 </label>
-                <p className="mt-0.5 text-xs text-[#6B7280]">
+                <p className="mt-0.5 text-xs text-[#A1A1AA]">
                   PDF, JPG, JPEG, PNG up to 10 MB
                 </p>
               </div>
@@ -234,12 +240,12 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
           </div>
 
           {selectedFile && (
-            <div className="flex items-center justify-between border-t border-[#F3F4F6] pt-4 text-sm">
+            <div className="flex items-center justify-between border-t border-white/10 pt-4 text-sm">
               <div className="min-w-0 pr-3">
-                <p className="truncate font-medium text-[#111111]">
+                <p className="truncate font-medium text-[#F8FAFC]">
                   {selectedFile.name}
                 </p>
-                <p className="font-mono text-xs text-[#6B7280] tabular-nums">
+                <p className="font-mono text-xs text-[#A1A1AA] tabular-nums">
                   {formatBytes(selectedFile.size)}
                 </p>
               </div>
@@ -247,14 +253,14 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
                 type="button"
                 onClick={handleClearFile}
                 disabled={isUploading}
-                className="shrink-0 rounded-lg border border-[#E5E5E5] bg-white px-3 py-1.5 text-xs font-medium text-[#111111] transition hover:bg-[#FAFAFA] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] disabled:opacity-50"
+                className="shrink-0 rounded-lg border border-white/15 bg-[#090608]/80 px-3 py-1.5 text-xs font-medium text-[#F8FAFC] transition hover:border-white/30 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50"
               >
                 Remove
               </button>
             </div>
           )}
 
-          <div className="border-t border-[#F3F4F6] pt-4">
+          <div className="border-t border-white/10 pt-4">
             <label
               htmlFor="cloud-consent-checkbox"
               className="flex cursor-pointer items-start gap-3"
@@ -268,10 +274,10 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
                   if (e.target.checked) setErrorMessage(null);
                 }}
                 disabled={isUploading}
-                className="mt-0.5 h-4 w-4 rounded border-[#D1D5DB] accent-[#111111] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
+                className="mt-0.5 h-4 w-4 rounded border-white/25 bg-[#090608] accent-[#E11D48] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               />
-              <span className="text-sm leading-5 text-[#6B7280]">
-                <strong className="font-medium text-[#111111]">
+              <span className="text-sm leading-5 text-[#A1A1AA]">
+                <strong className="font-medium text-[#F8FAFC]">
                   Privacy consent:
                 </strong>{" "}
                 Patient names, phones, emails, and IDs (or the top 15% header on
@@ -286,14 +292,14 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
           {errorMessage && (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#DC2626]"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#991B1B] bg-[#450A0A]/80 px-4 py-3 text-sm text-[#FCA5A5]"
             >
               <span>{errorMessage}</span>
               {selectedFile && consent && !isUploading && (
                 <button
                   type="button"
                   onClick={() => void runUpload()}
-                  className="rounded-md border border-[#FECACA] bg-white px-2.5 py-1 text-xs font-medium text-[#DC2626] hover:bg-[#FEF2F2]"
+                  className="rounded-md border border-[#991B1B] bg-[#090608] px-2.5 py-1 text-xs font-medium text-[#FCA5A5] hover:bg-[#450A0A]"
                 >
                   Retry
                 </button>
@@ -305,27 +311,27 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
             <div
               role="status"
               aria-live="polite"
-              className="space-y-2.5 border-t border-[#F3F4F6] pt-4"
+              className="space-y-2.5 border-t border-white/10 pt-4"
             >
-              <p className="text-xs font-medium text-[#111111]">
+              <p className="text-xs font-medium text-[#F8FAFC]">
                 Extracting biomarkers &amp; checking deterministic ranges...
               </p>
               <div className="space-y-2">
-                <div className="h-3 w-3/4 animate-pulse rounded bg-[#E5E5E5]" />
-                <div className="h-3 w-1/2 animate-pulse rounded bg-[#E5E5E5]" />
+                <div className="h-3 w-3/4 animate-pulse rounded bg-white/10" />
+                <div className="h-3 w-1/2 animate-pulse rounded bg-white/10" />
               </div>
             </div>
           )}
 
-          <div className="flex flex-col gap-3 border-t border-[#F3F4F6] pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 border-t border-white/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
-              <p className="text-xs text-[#6B7280]">
+              <p className="text-xs text-[#A1A1AA]">
                 {selectedFile && !consent
                   ? "Confirm privacy consent to continue."
                   : "Local API at http://localhost:8000"}
               </p>
               {llmHealth && (
-                <div className="flex flex-wrap items-center gap-3 text-xs text-[#6B7280]">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[#A1A1AA]">
                   <span>Providers:</span>
                   {(
                     [
@@ -336,18 +342,18 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
                   ).map(([label, ready]) => (
                     <span
                       key={label}
-                      className="inline-flex items-center gap-1.5 text-[#6B7280]"
+                      className="inline-flex items-center gap-1.5 text-[#D4D4D8]"
                     >
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          ready ? "bg-[#16A34A]" : "bg-[#D1D5DB]"
+                          ready ? "bg-[#4ADE80]" : "bg-[#52525B]"
                         }`}
                       />
                       {label}
                     </span>
                   ))}
                   {llmHealth.mock_ai && (
-                    <span className="font-mono text-[11px] text-[#B45309]">
+                    <span className="font-mono text-[11px] text-[#FCD34D]">
                       MOCK_AI
                     </span>
                   )}
@@ -358,7 +364,7 @@ export function UploadReportTab({ onUploadSuccess }: UploadReportTabProps) {
             <button
               type="submit"
               disabled={!selectedFile || !consent || isUploading}
-              className="inline-flex items-center justify-center rounded-lg bg-[#111111] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#333333] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] disabled:cursor-not-allowed disabled:bg-[#E5E5E5] disabled:text-[#6B7280]"
+              className="inline-flex items-center justify-center rounded-lg bg-[#F8FAFC] px-4 py-2.5 text-sm font-semibold text-[#090608] transition hover:bg-[#E4E4E7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-[#71717A]"
             >
               {isUploading ? "Extracting biomarkers..." : "Analyze Lab Report"}
             </button>

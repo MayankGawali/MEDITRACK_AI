@@ -136,8 +136,24 @@ async function main() {
       .evaluate((el) => getComputedStyle(el).backgroundColor);
     assert.ok(
       brandBg && brandBg !== "rgba(0, 0, 0, 0)" && brandBg !== "transparent",
-      `Expected compiled Tailwind bg-teal-700, got ${brandBg}`
+      `Expected compiled Tailwind background on MT badge, got ${brandBg}`
     );
+
+    // Verify full-bleed BloodStreamCanvas and interactive HUD stream toggle + tooltip
+    const streamCanvasBox = await page.locator('[data-testid="blood-stream-canvas"]').boundingBox();
+    assert.ok(
+      streamCanvasBox && streamCanvasBox.width >= 1000 && streamCanvasBox.height >= 600,
+      "Expected full-bleed BloodStreamCanvas dimensions"
+    );
+    const streamToggle = page.locator("#stream-toggle-button");
+    assert.match(await streamToggle.innerText(), /Stream: Live/);
+    await streamToggle.focus();
+    const hudTooltipText = await page.locator("#stream-hud-tooltip").innerText();
+    assert.ok(hudTooltipText.includes("Hemodynamic Biomarker Stream"));
+    await streamToggle.click();
+    assert.match(await streamToggle.innerText(), /Stream: Paused/);
+    await streamToggle.click();
+    assert.match(await streamToggle.innerText(), /Stream: Live/);
 
     // Upload Report 1 (15-11-2025 -> 2025-11-15, abnormal Hb/VitD/HbA1c + doctor questions)
     await uploadFixture(
