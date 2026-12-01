@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 BACKEND_DIR = Path(__file__).resolve().parent
-DEFAULT_DB_PATH = BACKEND_DIR / "meditrack.db"
+DEFAULT_DB_PATH = Path("/tmp/meditrack.db") if os.getenv("VERCEL") else (BACKEND_DIR / "meditrack.db")
 
 
 def get_database_url() -> str:

@@ -261,7 +261,8 @@ def is_mock_ai_enabled() -> bool:
 
 def get_upload_dir() -> Path:
     """Return and ensure the resolved local uploads directory."""
-    upload_dir = Path(os.getenv("UPLOAD_DIR", str(BACKEND_DIR / "uploads"))).resolve()
+    default_dir = Path("/tmp/uploads") if os.getenv("VERCEL") else (BACKEND_DIR / "uploads")
+    upload_dir = Path(os.getenv("UPLOAD_DIR", str(default_dir))).resolve()
     upload_dir.mkdir(parents=True, exist_ok=True)
     return upload_dir
 
