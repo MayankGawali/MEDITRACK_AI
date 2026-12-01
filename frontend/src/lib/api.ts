@@ -1,13 +1,27 @@
 import type {
+  AssistantResponse,
+  ConsultationSummaryResponse,
+  DataQualityResponse,
   DeleteReportResponse,
   LlmHealthStatus,
+  MissingBiomarkersResponse,
+  OrganExplorerResponse,
+  OverviewResponse,
+  PassportDetailResponse,
+  PassportSummaryItem,
+  PrivacyStatusResponse,
+  RelationshipsResponse,
+  ReminderItem,
+  ReportComparisonResponse,
   ReportDetail,
   ReportSummary,
+  SearchResponse,
+  TimelineItem,
   TrendResponse,
 } from "./types";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "http://localhost:8000";
+const rawApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/$/, "");
+export const API_BASE_URL = rawApiUrl || "http://localhost:8000";
 const UPLOAD_TIMEOUT_MS = 95_000;
 
 async function parseErrorMessage(response: Response): Promise<string> {
@@ -20,7 +34,7 @@ async function parseErrorMessage(response: Response): Promise<string> {
       return body.detail;
     }
   } catch {
-    // Ignore non-JSON error responses and fall back to status text.
+    // Ignore non-JSON error responses.
   }
   return `Request failed with status ${response.status}${response.statusText ? ` (${response.statusText})` : ""}`;
 }
@@ -38,9 +52,7 @@ async function requestJson<T>(
   let timedOut = false;
   const externalSignal = init?.signal;
 
-  const forwardAbort = () => {
-    controller.abort();
-  };
+  const forwardAbort = () => controller.abort();
   if (externalSignal) {
     if (externalSignal.aborted) {
       throw new DOMException("The operation was aborted.", "AbortError");
@@ -58,15 +70,10 @@ async function requestJson<T>(
 
   let response: Response;
   try {
-    response = await fetch(url, {
-      ...init,
-      signal: controller.signal,
-    });
+    response = await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
     if (isAbortError(err)) {
-      if (externalSignal?.aborted && !timedOut) {
-        throw err;
-      }
+      if (externalSignal?.aborted && !timedOut) throw err;
       throw new Error("Gemini LLM busy or timed out, please try again in 1 min.");
     }
     throw new Error(
@@ -92,29 +99,21 @@ export async function uploadReport(
   const formData = new FormData();
   formData.append("file", file);
   formData.append("consent", consent ? "true" : "false");
-
   return requestJson<ReportDetail>(
     `${API_BASE_URL}/api/reports/upload`,
-    {
-      method: "POST",
-      body: formData,
-    },
+    { method: "POST", body: formData },
     UPLOAD_TIMEOUT_MS
   );
 }
 
-export async function fetchLlmHealth(
-  signal?: AbortSignal
-): Promise<LlmHealthStatus> {
+export async function fetchLlmHealth(signal?: AbortSignal): Promise<LlmHealthStatus> {
   return requestJson<LlmHealthStatus>(`${API_BASE_URL}/api/llm-health`, {
     cache: "no-store",
     signal,
   });
 }
 
-export async function fetchReports(
-  signal?: AbortSignal
-): Promise<ReportSummary[]> {
+export async function fetchReports(signal?: AbortSignal): Promise<ReportSummary[]> {
   return requestJson<ReportSummary[]>(`${API_BASE_URL}/api/reports`, {
     cache: "no-store",
     signal,
@@ -131,14 +130,39 @@ export async function fetchReportDetail(
   });
 }
 
-export async function deleteReport(
-  reportId: number
-): Promise<DeleteReportResponse> {
-  return requestJson<DeleteReportResponse>(
-    `${API_BASE_URL}/api/reports/${reportId}`,
+export async function deleteReport(reportId: number): Promise<DeleteReportResponse> {
+  return requestJson<DeleteReportResponse>(`${API_BASE_URL}/api/reports/${reportId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function correctReportReading(
+  reportId: number,
+  readingId: number,
+  payload: { value: number; unit: string; ref_min: number | null; ref_max: number | null }
+): Promise<ReportDetail> {
+  return requestJson<ReportDetail>(
+    `${API_BASE_URL}/api/reports/${reportId}/readings/${readingId}`,
     {
-      method: "DELETE",
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     }
+  );
+}
+
+export async function verifyReport(reportId: number): Promise<ReportDetail> {
+  return requestJson<ReportDetail>(`${API_BASE_URL}/api/reports/${reportId}/verify`, {
+    method: "POST",
+  });
+}
+
+export async function fetchMissingBiomarkers(
+  reportId: number
+): Promise<MissingBiomarkersResponse> {
+  return requestJson<MissingBiomarkersResponse>(
+    `${API_BASE_URL}/api/reports/${reportId}/missing`,
+    { cache: "no-store" }
   );
 }
 
@@ -158,5 +182,200 @@ export async function fetchReportFhirBundle(
   return requestJson<Record<string, unknown>>(
     `${API_BASE_URL}/api/reports/${reportId}/fhir`,
     { cache: "no-store" }
+  );
+}
+
+export async function fetchOverview(signal?: AbortSignal): Promise<OverviewResponse> {
+  return requestJson<OverviewResponse>(`${API_BASE_URL}/api/overview`, {
+    cache: "no-store",
+    signal,
+  });
+}
+
+export async function fetchComparison(
+  baseId: number,
+  targetId: number
+): Promise<ReportComparisonResponse> {
+  return requestJson<ReportComparisonResponse>(
+    `${API_BASE_URL}/api/comparisons?base_id=${baseId}&target_id=${targetId}`,
+    { cache: "no-store" }
+  );
+}
+
+export async function fetchPassportList(): Promise<PassportSummaryItem[]> {
+  return requestJson<PassportSummaryItem[]>(`${API_BASE_URL}/api/biomarkers/passport`, {
+    cache: "no-store",
+  });
+}
+
+export async function fetchPassportDetail(
+  canonicalName: string
+): Promise<PassportDetailResponse> {
+  return requestJson<PassportDetailResponse>(
+    `${API_BASE_URL}/api/biomarkers/passport/${encodeURIComponent(canonicalName)}`,
+    { cache: "no-store" }
+  );
+}
+
+export async function fetchRelationships(): Promise<RelationshipsResponse> {
+  return requestJson<RelationshipsResponse>(`${API_BASE_URL}/api/relationships`, {
+    cache: "no-store",
+  });
+}
+
+export async function fetchConsultationSummary(
+  reportId: number
+): Promise<ConsultationSummaryResponse> {
+  return requestJson<ConsultationSummaryResponse>(
+    `${API_BASE_URL}/api/consultations/${reportId}`,
+    { cache: "no-store" }
+  );
+}
+
+export async function fetchTimeline(): Promise<TimelineItem[]> {
+  return requestJson<TimelineItem[]>(`${API_BASE_URL}/api/timeline`, {
+    cache: "no-store",
+  });
+}
+
+export async function createTimelineEvent(payload: {
+  event_date: string;
+  event_type: string;
+  title: string;
+  notes: string;
+}): Promise<TimelineItem> {
+  return requestJson<TimelineItem>(`${API_BASE_URL}/api/timeline`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteTimelineEvent(eventId: number): Promise<void> {
+  await requestJson(`${API_BASE_URL}/api/timeline/${eventId}`, { method: "DELETE" });
+}
+
+export async function fetchReminders(): Promise<ReminderItem[]> {
+  return requestJson<ReminderItem[]>(`${API_BASE_URL}/api/reminders`, {
+    cache: "no-store",
+  });
+}
+
+export async function createReminder(payload: {
+  canonical_name: string;
+  due_date: string;
+  reason: string;
+  suggested_by: string;
+}): Promise<ReminderItem> {
+  return requestJson<ReminderItem>(`${API_BASE_URL}/api/reminders`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function toggleReminder(
+  reminderId: number,
+  completed: boolean
+): Promise<ReminderItem> {
+  return requestJson<ReminderItem>(`${API_BASE_URL}/api/reminders/${reminderId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ completed }),
+  });
+}
+
+export async function deleteReminder(reminderId: number): Promise<void> {
+  await requestJson(`${API_BASE_URL}/api/reminders/${reminderId}`, { method: "DELETE" });
+}
+
+export async function searchHealthData(query: string): Promise<SearchResponse> {
+  return requestJson<SearchResponse>(
+    `${API_BASE_URL}/api/search?q=${encodeURIComponent(query)}`,
+    { cache: "no-store" }
+  );
+}
+
+export async function askAssistant(
+  question: string,
+  consent: boolean
+): Promise<AssistantResponse> {
+  return requestJson<AssistantResponse>(`${API_BASE_URL}/api/assistant/ask`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, consent }),
+  });
+}
+
+export async function fetchPrivacyStatus(): Promise<PrivacyStatusResponse> {
+  return requestJson<PrivacyStatusResponse>(`${API_BASE_URL}/api/privacy/status`, {
+    cache: "no-store",
+  });
+}
+
+export async function fetchBackupJson(): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(`${API_BASE_URL}/api/exports/backup`, {
+    cache: "no-store",
+  });
+}
+
+export async function clearAllLocalData(): Promise<Record<string, number>> {
+  return requestJson<Record<string, number>>(
+    `${API_BASE_URL}/api/privacy/clear?confirm=true`,
+    { method: "DELETE" }
+  );
+}
+
+export async function fetchQualitySummary(): Promise<DataQualityResponse> {
+  return requestJson<DataQualityResponse>(`${API_BASE_URL}/api/quality`, {
+    cache: "no-store",
+  });
+}
+
+export async function fetchOrganExplorer(): Promise<OrganExplorerResponse> {
+  return requestJson<OrganExplorerResponse>(`${API_BASE_URL}/api/organs`, {
+    cache: "no-store",
+  });
+}
+
+export async function fetchFavorites(): Promise<string[]> {
+  return requestJson<string[]>(`${API_BASE_URL}/api/biomarkers/favorites`, {
+    cache: "no-store",
+  });
+}
+
+export async function toggleFavorite(
+  canonicalName: string
+): Promise<{ canonical_name: string; is_favorite: boolean }> {
+  return requestJson<{ canonical_name: string; is_favorite: boolean }>(
+    `${API_BASE_URL}/api/biomarkers/favorites/${encodeURIComponent(canonicalName)}`,
+    { method: "POST" }
+  );
+}
+
+export async function updateReportTags(
+  reportId: number,
+  tags: string[]
+): Promise<ReportDetail> {
+  return requestJson<ReportDetail>(
+    `${API_BASE_URL}/api/reports/${reportId}/tags`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tags }),
+    }
+  );
+}
+
+export async function restoreBackupJson(
+  payload: Record<string, unknown>
+): Promise<Record<string, number>> {
+  return requestJson<Record<string, number>>(
+    `${API_BASE_URL}/api/privacy/restore`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
   );
 }

@@ -1,0 +1,35 @@
+# Render Blueprint for MediTrack AI Backend (Option 1: Render Backend + Vercel Frontend)
+# Note: Persistent Disks on Render require a paid service plan (such as "starter").
+# If deploying on Render's Free tier for quick ephemeral demos, remove the `disk` block
+# and omit `DATABASE_URL` / `UPLOAD_DIR` so SQLite uses local ephemeral storage.
+
+services:
+  - type: web
+    name: meditrack-api
+    runtime: python
+    rootDir: backend
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    disk:
+      name: meditrack-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL
+        value: "sqlite:////data/meditrack.db"
+      - key: UPLOAD_DIR
+        value: "/data/uploads"
+      - key: GEMINI_EXTRACTION_MODEL
+        value: "gemini-3.8-flash"
+      - key: GEMINI_EXPLANATION_MODEL
+        value: "gemini-3.5-flash-lite"
+      - key: MOCK_AI
+        value: "false"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CORS_ALLOW_ORIGINS
+        sync: false

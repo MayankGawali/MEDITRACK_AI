@@ -48,23 +48,53 @@ class Base(DeclarativeBase):
     """Base declarative class for MediTrack SQLAlchemy models."""
 
 
+def _ensure_columns(conn, table_name: str, column_defs: dict[str, str]) -> None:
+    """Idempotently add missing columns to an existing SQLite table."""
+    existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()}
+    if not existing:
+        return
+    for col_name, col_sql in column_defs.items():
+        if col_name not in existing:
+            conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_sql}"))
+
+
 def init_db(target_engine=None) -> None:
     """Create all database tables and apply idempotent SQLite column migrations."""
     import models  # noqa: F401
 
     resolved_engine = target_engine or engine
+    if resolved_engine.url.drivername.startswith("sqlite"):
+        db_file = resolved_engine.url.database
+        if db_file and db_file != ":memory:":
+            Path(db_file).resolve().parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=resolved_engine)
 
     if str(resolved_engine.url).startswith("sqlite"):
         with resolved_engine.begin() as conn:
-            cols = {row[1] for row in conn.execute(text("PRAGMA table_info(reports)")).fetchall()}
-            if cols:
-                if "provider_used" not in cols:
-                    conn.execute(text("ALTER TABLE reports ADD COLUMN provider_used VARCHAR(32)"))
-                if "clinical_summary" not in cols:
-                    conn.execute(
-                        text("ALTER TABLE reports ADD COLUMN clinical_summary TEXT NOT NULL DEFAULT '[]'")
-                    )
+            _ensure_columns(
+                conn,
+                "reports",
+                {
+                    "provider_used": "VARCHAR(32)",
+                    "clinical_summary": "TEXT NOT NULL DEFAULT '[]'",
+                    "source_type": "VARCHAR(32) NOT NULL DEFAULT 'digital_pdf'",
+                    "quality_score": "INTEGER NOT NULL DEFAULT 100",
+                    "quality_issues": "TEXT NOT NULL DEFAULT '[]'",
+                    "verification_status": "VARCHAR(32) NOT NULL DEFAULT 'verified'",
+                    "tags": "TEXT NOT NULL DEFAULT '[]'",
+                },
+            )
+            _ensure_columns(
+                conn,
+                "biomarker_readings",
+                {
+                    "extraction_confidence": "FLOAT NOT NULL DEFAULT 0.95",
+                    "original_value": "FLOAT",
+                    "original_unit": "VARCHAR",
+                    "is_user_corrected": "BOOLEAN NOT NULL DEFAULT 0",
+                    "rule_version": "VARCHAR(32) NOT NULL DEFAULT '2026.12.0'",
+                },
+            )
 
 
 def get_db() -> Generator[Session, None, None]:

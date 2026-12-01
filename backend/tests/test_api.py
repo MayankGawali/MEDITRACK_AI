@@ -287,19 +287,21 @@ def test_llm_health_and_all_providers_failed_contract(client: TestClient, monkey
     monkeypatch.setenv("MOCK_AI", "false")
     monkeypatch.setenv("GEMINI_API_KEY", "AQ.fake_2")
 
-    def failing_factory(spec, api_key):
-        class _Client:
-            class chat:
-                class completions:
-                    @staticmethod
-                    def create(**_kwargs):
-                        err = Exception("HTTP 500 error")
-                        err.status_code = 500
-                        raise err
+    from types import SimpleNamespace
 
-        return _Client()
+    monkeypatch.setattr("app.ai.gemini_client.time.sleep", lambda _secs: None)
 
-    monkeypatch.setattr(ai_extractor, "_build_openai_client", failing_factory)
+    def failing_client(_api_key: str):
+        class _Models:
+            @staticmethod
+            def generate_content(**_kwargs):
+                err = Exception("HTTP 500 error")
+                err.status_code = 500
+                raise err
+
+        return SimpleNamespace(models=_Models())
+
+    monkeypatch.setattr("app.ai.gemini_client.build_genai_client", failing_client)
 
     pdf_bytes = _build_pdf_bytes([
         "Lab Name: Kaveri Lab",
@@ -376,3 +378,16 @@ def test_abdm_fhir_r4_export_and_clinical_summary_persistence(client: TestClient
     ]
 
     assert client.get("/api/reports/999999/fhir").status_code == 404
+
+
+def test_cors_allow_origins_env_parsing(monkeypatch) -> None:
+    from app.core.config import get_cors_allow_origins
+
+    monkeypatch.delenv("CORS_ALLOW_ORIGINS", raising=False)
+    assert get_cors_allow_origins() == ["http://localhost:3000"]
+
+    monkeypatch.setenv("CORS_ALLOW_ORIGINS", "https://meditrack.vercel.app/, *, http://localhost:3000")
+    assert get_cors_allow_origins() == ["https://meditrack.vercel.app", "http://localhost:3000"]
+
+    monkeypatch.setenv("CORS_ALLOW_ORIGINS", " * , ")
+    assert get_cors_allow_origins() == ["http://localhost:3000"]

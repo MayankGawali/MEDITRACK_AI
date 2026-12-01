@@ -94,11 +94,10 @@ def test_gemini_only_retry_on_429_and_pii_redaction(
     isolated_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MOCK_AI", "false")
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_ignored_key")
     monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_rotated_key")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-ignored_key")
+    monkeypatch.setattr("app.ai.gemini_client.time.sleep", lambda _secs: None)
 
-    calls_log: list[tuple[str, str, float]] = []
+    calls_log: list[tuple[str, str]] = []
     prompts_sent: list[str] = []
 
     class FakeHttpError(Exception):
@@ -106,40 +105,51 @@ def test_gemini_only_retry_on_429_and_pii_redaction(
             super().__init__(message)
             self.status_code = status_code
 
-    def fake_factory(spec: ai_extractor.ProviderSpec, api_key: str):
-        class _Client:
-            class chat:
-                class completions:
-                    @staticmethod
-                    def create(*, model: str, messages, **_kwargs):
-                        calls_log.append((spec.name, model, ai_extractor.PROVIDER_TIMEOUT_SECONDS))
-                        prompts_sent.append(str(messages))
-                        assert spec.name == "gemini"
-                        assert model == "gemini-3.5-flash-lite"
-                        if len(calls_log) == 1:
-                            raise FakeHttpError(429, "Rate limit exceeded")
-                        if "Do NOT diagnose, prescribe" in str(messages):
-                            content = json.dumps({
-                                "items": [{
-                                    "index": 1,
-                                    "explanation": "ALT (SGPT) is above the listed reference range.",
-                                    "doctor_questions": ["What could cause elevated ALT?", "Should we repeat liver enzymes?"],
-                                }]
-                            })
-                            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
-                        content = "```json\n" + json.dumps({
-                            "lab_name": "Narmada Diagnostics",
-                            "report_date": "15/05/2026",
-                            "readings": [
-                                {"raw_name": "Haemoglobin", "value": 15.0, "unit": "g/dL", "ref_min": 13.0, "ref_max": 17.0},
-                                {"raw_name": "SGPT", "value": 62.0, "unit": "U/L", "ref_min": 7.0, "ref_max": 40.0},
-                            ],
-                        }) + "\n```"
-                        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+    def fake_build_client(_api_key: str):
+        class _Models:
+            @staticmethod
+            def generate_content(*, model: str, contents, config):
+                calls_log.append(("gemini", model))
+                prompts_sent.append(str(contents))
+                if len(calls_log) == 1:
+                    raise FakeHttpError(429, "Rate limit exceeded")
+                sys_inst = getattr(config, "system_instruction", None) or (
+                    config.get("system_instruction", "") if isinstance(config, dict) else ""
+                )
+                if "Do NOT diagnose, prescribe" in str(sys_inst):
+                    assert model == "gemini-3.5-flash-lite"
+                    parsed = ai_extractor.BatchExplanationSchema(
+                        items=[
+                            ai_extractor.ReadingExplanationItem(
+                                index=1,
+                                explanation="ALT (SGPT) is above the listed reference range.",
+                                doctor_questions=[
+                                    "What could cause elevated ALT?",
+                                    "Should we repeat liver enzymes?",
+                                ],
+                            )
+                        ],
+                        clinical_summary=[],
+                    )
+                    return SimpleNamespace(parsed=parsed, text=parsed.model_dump_json())
+                assert model == "gemini-3.8-flash"
+                parsed = ai_extractor.ExtractedReportSchema(
+                    lab_name="Narmada Diagnostics",
+                    report_date="15/05/2026",
+                    readings=[
+                        ai_extractor.ExtractedReadingItem(
+                            raw_name="Haemoglobin", value=15.0, unit="g/dL", ref_min=13.0, ref_max=17.0
+                        ),
+                        ai_extractor.ExtractedReadingItem(
+                            raw_name="SGPT", value=62.0, unit="U/L", ref_min=7.0, ref_max=40.0
+                        ),
+                    ],
+                )
+                return SimpleNamespace(parsed=parsed, text=parsed.model_dump_json())
 
-        return _Client()
+        return SimpleNamespace(models=_Models())
 
-    monkeypatch.setattr(ai_extractor, "_build_openai_client", fake_factory)
+    monkeypatch.setattr("app.ai.gemini_client.build_genai_client", fake_build_client)
 
     doc = fitz.open()
     page = doc.new_page()
@@ -152,9 +162,12 @@ def test_gemini_only_retry_on_429_and_pii_redaction(
 
     result = ai_extractor.process_uploaded_report("mixed.pdf", pdf_bytes, consent=True)
 
-    # First attempt 429s, 1 retry succeeds on gemini-3.5-flash-lite, 3rd call explains flagged SGPT
-    assert [c[0] for c in calls_log] == ["gemini", "gemini", "gemini"]
-    assert all(c[1] == "gemini-3.5-flash-lite" for c in calls_log)
+    # First attempt 429s on gemini-3.8-flash, retry succeeds on gemini-3.8-flash, 3rd call explains flagged SGPT on gemini-3.5-flash-lite
+    assert calls_log == [
+        ("gemini", "gemini-3.8-flash"),
+        ("gemini", "gemini-3.8-flash"),
+        ("gemini", "gemini-3.5-flash-lite"),
+    ]
     for body in prompts_sent:
         assert "Secret Patient" not in body
     assert result.provider_used == "gemini"
@@ -170,23 +183,22 @@ def test_gemini_failure_raises_clean_error(
 ) -> None:
     monkeypatch.setenv("MOCK_AI", "false")
     monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_fake_2")
+    monkeypatch.setattr("app.ai.gemini_client.time.sleep", lambda _secs: None)
 
     tried: list[tuple[str, str]] = []
 
-    def fake_factory(spec: ai_extractor.ProviderSpec, api_key: str):
-        class _Client:
-            class chat:
-                class completions:
-                    @staticmethod
-                    def create(*, model: str, **_kwargs):
-                        tried.append((spec.name, model))
-                        err = Exception("Gemini HTTP 503 unavailable AQ.secret_token")
-                        err.status_code = 503
-                        raise err
+    def fake_build_client(_api_key: str):
+        class _Models:
+            @staticmethod
+            def generate_content(*, model: str, **_kwargs):
+                tried.append(("gemini", model))
+                err = Exception("Gemini HTTP 503 unavailable AQ.secret_token")
+                err.status_code = 503
+                raise err
 
-        return _Client()
+        return SimpleNamespace(models=_Models())
 
-    monkeypatch.setattr(ai_extractor, "_build_openai_client", fake_factory)
+    monkeypatch.setattr("app.ai.gemini_client.build_genai_client", fake_build_client)
 
     doc = fitz.open()
     page = doc.new_page()
@@ -194,15 +206,15 @@ def test_gemini_failure_raises_clean_error(
     pdf_bytes = doc.tobytes()
     doc.close()
 
-    with caplog.at_level("WARNING", logger="meditrack.extractor"):
+    with caplog.at_level("WARNING", logger="meditrack.ai"):
         with pytest.raises(ai_extractor.AllProvidersFailedError) as exc_info:
             ai_extractor.process_uploaded_report("fail.pdf", pdf_bytes, consent=True)
 
-    assert tried == [("gemini", "gemini-3.5-flash-lite"), ("gemini", "gemini-3.5-flash-lite")]
+    assert tried == [("gemini", "gemini-3.8-flash"), ("gemini", "gemini-3.8-flash")]
     assert exc_info.value.status_code == 503
     assert exc_info.value.error == "Gemini LLM busy or unavailable, try again in 1 min"
     assert exc_info.value.providers_tried == ["gemini"]
-    assert any("[gemini] failed:" in rec.message for rec in caplog.records)
+    assert any("[gemini] failed" in rec.message for rec in caplog.records)
     assert all("AQ.secret_token" not in rec.message for rec in caplog.records)
     assert list(isolated_env["upload_dir"].iterdir()) == []
 
@@ -323,26 +335,35 @@ def test_explanation_fallback_when_explanations_fail_and_key_sanitization(
     monkeypatch.setenv("GEMINI_API_KEY", "AQ.test_fake_2")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test_fake_3")
 
-    def partial_fail_factory(spec: ai_extractor.ProviderSpec, api_key: str):
-        class _Client:
-            class chat:
-                class completions:
-                    @staticmethod
-                    def create(*, model: str, messages, **_kwargs):
-                        # Extraction succeeds on Groq; explanation fails across all 3 -> falls back cleanly
-                        if "Do NOT diagnose, prescribe" in str(messages):
-                            err = Exception("HTTP 503 unavailable")
-                            err.status_code = 503
-                            raise err
-                        content = (
-                            '{"lab_name": "Sahyadri Clinical Lab", "report_date": "2026-05-15", "readings": '
-                            '[{"raw_name": "Serum Creatinine", "value": "1.8 H", "unit": "mg/dL", "ref_min": 0.7, "ref_max": 1.3}]}'
+    monkeypatch.setattr("app.ai.gemini_client.time.sleep", lambda _secs: None)
+
+    def fake_build_client(_api_key: str):
+        class _Models:
+            @staticmethod
+            def generate_content(*, model: str, contents, config):
+                sys_inst = getattr(config, "system_instruction", None) or ""
+                if "Do NOT diagnose, prescribe" in str(sys_inst):
+                    err = Exception("HTTP 503 unavailable")
+                    err.status_code = 503
+                    raise err
+                parsed = ai_extractor.ExtractedReportSchema(
+                    lab_name="Sahyadri Clinical Lab",
+                    report_date="2026-05-15",
+                    readings=[
+                        ai_extractor.ExtractedReadingItem(
+                            raw_name="Serum Creatinine",
+                            value="1.8 H",
+                            unit="mg/dL",
+                            ref_min=0.7,
+                            ref_max=1.3,
                         )
-                        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+                    ],
+                )
+                return SimpleNamespace(parsed=parsed, text=parsed.model_dump_json())
 
-        return _Client()
+        return SimpleNamespace(models=_Models())
 
-    monkeypatch.setattr(ai_extractor, "_build_openai_client", partial_fail_factory)
+    monkeypatch.setattr("app.ai.gemini_client.build_genai_client", fake_build_client)
     doc = fitz.open()
     page = doc.new_page()
     page.insert_text((50, 72), "Sahyadri Clinical Lab\nDate: 15-05-2026\nSerum Creatinine: 1.8 mg/dL (0.7 - 1.3)")
@@ -414,36 +435,38 @@ def test_compress_image_for_vision_and_five_page_scan_cap(isolated_env, monkeypa
     rendered = ai_extractor.render_pdf_pages_cropped(seven_page_pdf)
     assert len(rendered) == 5
 
-    captured_image_urls: list[str] = []
+    captured_image_parts: list[bytes] = []
     monkeypatch.setenv("MOCK_AI", "false")
     monkeypatch.setenv("GEMINI_API_KEY", "AQ.fake_vision_key")
 
-    def capture_vision_factory(spec: ai_extractor.ProviderSpec, api_key: str):
-        class _Client:
-            class chat:
-                class completions:
-                    @staticmethod
-                    def create(*, model: str, messages, **_kwargs):
-                        if not captured_image_urls:
-                            for msg in messages:
-                                if isinstance(msg.get("content"), list):
-                                    for part in msg["content"]:
-                                        if part.get("type") == "image_url":
-                                            captured_image_urls.append(part["image_url"]["url"])
-                            content = (
-                                '{"lab_name": "Scan Lab", "report_date": "2026-05-15", "readings": '
-                                '[{"raw_name": "Haemoglobin", "value": "13.5", "unit": "g/dL", "ref_min": 13.0, "ref_max": 17.0}]}'
-                            )
-                        else:
-                            content = '{"explanations": [], "clinical_summary": []}'
-                        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+    def fake_build_client(_api_key: str):
+        class _Models:
+            @staticmethod
+            def generate_content(*, model: str, contents, config):
+                if isinstance(contents, list):
+                    for part in contents[1:]:
+                        inline = getattr(part, "inline_data", None)
+                        if inline is not None and getattr(inline, "data", None):
+                            captured_image_parts.append(inline.data)
+                        elif isinstance(part, dict) and part.get("data"):
+                            captured_image_parts.append(part["data"])
+                parsed = ai_extractor.ExtractedReportSchema(
+                    lab_name="Scan Lab",
+                    report_date="2026-05-15",
+                    readings=[
+                        ai_extractor.ExtractedReadingItem(
+                            raw_name="Haemoglobin", value="13.5", unit="g/dL", ref_min=13.0, ref_max=17.0
+                        )
+                    ],
+                )
+                return SimpleNamespace(parsed=parsed, text=parsed.model_dump_json())
 
-        return _Client()
+        return SimpleNamespace(models=_Models())
 
-    monkeypatch.setattr(ai_extractor, "_build_openai_client", capture_vision_factory)
+    monkeypatch.setattr("app.ai.gemini_client.build_genai_client", fake_build_client)
     result = ai_extractor.process_uploaded_report("seven_pages.pdf", seven_page_pdf, consent=True)
-    assert len(captured_image_urls) == 5
-    assert all(url.startswith("data:image/jpeg;base64,") for url in captured_image_urls)
+    assert len(captured_image_parts) == 5
+    assert all(img.startswith(b"\xff\xd8\xff") for img in captured_image_parts)
     assert len(result.readings) == 1
     assert list(isolated_env["upload_dir"].iterdir()) == []
 
@@ -474,19 +497,19 @@ def test_cross_marker_clinical_summary_and_temp_cleanup_on_failure(
     monkeypatch.setenv("GEMINI_API_KEY", "AQ.fail")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-fail")
 
-    def always_fail(spec: ai_extractor.ProviderSpec, api_key: str):
-        class _Client:
-            class chat:
-                class completions:
-                    @staticmethod
-                    def create(**_kwargs):
-                        err = Exception("HTTP 503 down")
-                        err.status_code = 503
-                        raise err
+    monkeypatch.setattr("app.ai.gemini_client.time.sleep", lambda _secs: None)
 
-        return _Client()
+    def always_fail(_api_key: str):
+        class _Models:
+            @staticmethod
+            def generate_content(**_kwargs):
+                err = Exception("HTTP 503 down")
+                err.status_code = 503
+                raise err
 
-    monkeypatch.setattr(ai_extractor, "_build_openai_client", always_fail)
+        return SimpleNamespace(models=_Models())
+
+    monkeypatch.setattr("app.ai.gemini_client.build_genai_client", always_fail)
     with pytest.raises(ai_extractor.AllProvidersFailedError):
         ai_extractor.process_uploaded_report("should_clean.pdf", pdf_bytes, consent=True)
     assert list(isolated_env["upload_dir"].iterdir()) == []

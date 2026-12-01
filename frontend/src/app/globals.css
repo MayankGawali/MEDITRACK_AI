@@ -1,127 +1,83 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
-  --background: #080305;
-  --foreground: #faf4f5;
-  --foreground-muted: #d6c5cb;
-  --foreground-subtle: #b8a2aa;
-  --surface: #12080c;
-  --surface-elevated: #1a0d12;
-  --border: #2e1a22;
-  --border-strong: #4b2b37;
-  --accent-crimson: #c8102e;
-  --accent-crimson-hover: #df1b3b;
-  --accent-rose: #fda4af;
-  --accent-gold: #e5a96d;
+  color-scheme: light;
+  --bg-ivory: #f8f7f0;
+  --bg-cream: #f3f0e5;
+  --surface-card: #ffffff;
+  --surface-soft: #faf9f4;
+  --ink-primary: #1a2e29;
+  --ink-secondary: #4a5d58;
+  --ink-muted: #6e7f7a;
+  --forest: #244b43;
+  --teal: #397f79;
+  --sage: #a8c5af;
+  --mint: #e2eee6;
+  --aqua: #dcedea;
+  --dusty-blue: #dce7ef;
+  --lavender: #e9e5f0;
+  --sand: #e9dfc9;
+  --peach: #f2dfd3;
+  --alert: #b94a48;
+  --border-subtle: #d8d4c5;
+  --border-outline: #2b3f39;
+  --font-editorial: Georgia, "Times New Roman", Times, serif;
   --font-display: "Schibsted Grotesk", system-ui, -apple-system, sans-serif;
   --font-sans: "Figtree", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-surface: var(--surface);
-  --color-border: var(--border);
+  --color-background: var(--bg-ivory);
+  --color-foreground: var(--ink-primary);
   --font-display: "Schibsted Grotesk", system-ui, -apple-system, sans-serif;
   --font-sans: "Figtree", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
 @layer utilities {
+  .font-editorial {
+    font-family: var(--font-editorial);
+    letter-spacing: -0.02em;
+  }
   .font-display {
     font-family: var(--font-display);
+  }
+  .med-card {
+    background-color: var(--surface-card);
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 1px 2px rgba(36, 75, 67, 0.04);
+  }
+  .med-card-outlined {
+    background-color: var(--surface-card);
+    border: 1px solid rgba(43, 63, 57, 0.28);
+    box-shadow: 0 2px 6px rgba(36, 75, 67, 0.05);
   }
 }
 
 html,
 body {
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--bg-ivory);
+  color: var(--ink-primary);
   font-family: var(--font-sans);
-  caret-color: #fb7185;
+  caret-color: var(--forest);
 }
 
 ::selection {
-  background: rgba(200, 16, 46, 0.36);
-  color: #fff5f6;
-}
-
-::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
-}
-
-::-webkit-scrollbar-track {
-  background: #080305;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #351d26;
-  border-radius: 9999px;
-  border: 2px solid #080305;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #532c3b;
-}
-
-h1,
-h2,
-h3,
-h4 {
-  text-wrap: balance;
-}
-
-p {
-  text-wrap: pretty;
+  background: rgba(57, 127, 121, 0.18);
+  color: #1a2e29;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-@keyframes meditrack-enter {
-  from {
-    opacity: 0.76;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.animate-enter {
-  animation: meditrack-enter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-@keyframes meditrack-shimmer {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-.skeleton-shimmer {
-  background: linear-gradient(90deg, #1b0f14 0%, #2b1820 50%, #1b0f14 100%);
-  background-size: 200% 100%;
-  animation: meditrack-shimmer 1.4s ease-in-out infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .animate-enter {
-    animation: none !important;
-    opacity: 1 !important;
-    transform: none !important;
-  }
-
-  .skeleton-shimmer {
-    animation: none !important;
-    background: #1b0f14 !important;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -130,17 +86,8 @@ p {
     margin: 12mm;
   }
 
-  :root {
-    color-scheme: light;
-  }
-
-  *,
-  *::before,
-  *::after {
-    background: transparent !important;
-    color: #0f172a !important;
-    box-shadow: none !important;
-    text-shadow: none !important;
+  .no-print {
+    display: none !important;
   }
 
   html,
@@ -149,76 +96,7 @@ p {
     color: #0f172a !important;
   }
 
-  .no-print {
-    display: none !important;
-  }
-
-  .print-overflow-visible,
-  .overflow-x-auto {
-    overflow: visible !important;
-  }
-
-  .print-break-inside-avoid,
-  tbody.print-atomic,
-  tr {
+  .print-atomic {
     break-inside: avoid;
-    page-break-inside: avoid;
-  }
-
-  thead {
-    display: table-header-group;
-  }
-
-  table,
-  th,
-  td,
-  [class*="border"] {
-    border-color: #cbd5e1 !important;
-  }
-
-  [class*="border-l-"] {
-    border-left-color: #0f172a !important;
-  }
-
-  [class*="border-l-[3px]"] {
-    border-left-width: 3px !important;
-    border-left-style: solid !important;
-    border-left-color: #0f172a !important;
-  }
-
-  .status-badge {
-    background: #ffffff !important;
-    color: #0f172a !important;
-    border: 1px solid #0f172a !important;
-  }
-
-  .status-dot {
-    background: #0f172a !important;
-    background-color: #0f172a !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-
-  .recharts-wrapper svg text {
-    fill: #0f172a !important;
-  }
-
-  .recharts-cartesian-grid line,
-  .recharts-cartesian-axis-line,
-  .recharts-cartesian-axis-tick-line {
-    stroke: #94a3b8 !important;
-  }
-
-  .recharts-line-curve {
-    stroke: #0f172a !important;
-  }
-
-  .recharts-area-area {
-    fill: #e2e8f0 !important;
-    fill-opacity: 0.65 !important;
-  }
-
-  .recharts-area-curve {
-    stroke: #475569 !important;
   }
 }

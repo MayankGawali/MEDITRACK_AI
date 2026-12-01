@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
@@ -17,8 +17,35 @@ from ai_extractor import (
     llm_health_status,
     process_uploaded_report,
 )
+from app.clinical.intelligence import compute_calculated_biomarkers
+from app.core.config import CORS_ALLOW_ORIGINS
+from app.services.intelligence_service import (
+    answer_health_question,
+    build_consultation_summary,
+    clear_all_local_data,
+    compare_reports,
+    correct_reading_and_recompute,
+    export_all_data_json,
+    export_report_csv,
+    get_biomarker_passport_detail,
+    get_biomarker_passport_list,
+    get_biomarker_relationships,
+    get_dashboard_overview,
+    get_data_quality_summary,
+    get_missing_biomarkers,
+    get_organ_explorer,
+    get_privacy_status,
+    list_favorite_biomarkers,
+    record_audit_event,
+    restore_backup_json,
+    search_health_data,
+    toggle_favorite_biomarker,
+    update_report_tags,
+)
 from clinical_engine import (
     FLAGGED_STATUSES,
+    RULE_VERSION,
+    explain_status_reason,
     get_biomarker_panel,
     get_canonical_unit,
     get_display_name,
@@ -26,12 +53,13 @@ from clinical_engine import (
     get_ucum_unit,
 )
 from database import get_db, init_db
-from models import BiomarkerReading, Report
+from models import BiomarkerReading, FollowUpReminder, Report, TimelineEvent
 
 
 class ReadingOut(BaseModel):
     """Exact API contract for an evaluated biomarker reading."""
 
+    id: int | None = None
     canonical_name: str
     display_name: str
     raw_name: str
@@ -44,6 +72,33 @@ class ReadingOut(BaseModel):
     loinc_code: str | None = None
     explanation: str | None
     doctor_questions: list[str]
+    extraction_confidence: float = 0.95
+    is_user_corrected: bool = False
+    original_value: float | None = None
+    original_unit: str | None = None
+    rule_version: str = RULE_VERSION
+    status_reason: str = ""
+
+
+class QualityIssueOut(BaseModel):
+    code: str
+    severity: str
+    message: str
+    canonical_name: str | None = None
+    raw_name: str | None = None
+
+
+class CalculatedIndexOut(BaseModel):
+    canonical_name: str
+    display_name: str
+    value: float
+    unit: str
+    panel: str
+    loinc_code: str | None = None
+    formula: str
+    inputs: dict[str, float]
+    is_calculated: bool = True
+    rule_version: str = RULE_VERSION
 
 
 class ReportDetailOut(BaseModel):
@@ -58,6 +113,12 @@ class ReportDetailOut(BaseModel):
     critical_alerts: list[str]
     clinical_summary: list[str] = []
     readings: list[ReadingOut]
+    source_type: str = "digital_pdf"
+    quality_score: int = 100
+    quality_issues: list[QualityIssueOut] = []
+    verification_status: str = "verified"
+    calculated_indices: list[CalculatedIndexOut] = []
+    tags: list[str] = []
 
 
 class ReportSummaryOut(BaseModel):
@@ -109,7 +170,7 @@ app = FastAPI(title="MediTrack API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=CORS_ALLOW_ORIGINS,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -132,8 +193,10 @@ def _serialize_report_detail(report: Report) -> ReportDetailOut:
     """Serialize an ORM Report and its readings to the strict API contract."""
     critical_alerts = json.loads(report.critical_alerts or "[]")
     clinical_summary = json.loads(getattr(report, "clinical_summary", None) or "[]")
+    quality_issues_raw = json.loads(getattr(report, "quality_issues", None) or "[]")
     readings_out = [
         ReadingOut(
+            id=r.id,
             canonical_name=r.canonical_name,
             display_name=r.display_name,
             raw_name=r.raw_name,
@@ -146,8 +209,36 @@ def _serialize_report_detail(report: Report) -> ReportDetailOut:
             loinc_code=get_loinc_code(r.canonical_name),
             explanation=r.explanation,
             doctor_questions=json.loads(r.doctor_questions or "[]"),
+            extraction_confidence=float(getattr(r, "extraction_confidence", 0.95)),
+            is_user_corrected=bool(getattr(r, "is_user_corrected", False)),
+            original_value=getattr(r, "original_value", None),
+            original_unit=getattr(r, "original_unit", None),
+            rule_version=getattr(r, "rule_version", RULE_VERSION) or RULE_VERSION,
+            status_reason=explain_status_reason(
+                canonical_name=r.canonical_name,
+                value=r.value,
+                unit=r.unit,
+                ref_min=r.ref_min,
+                ref_max=r.ref_max,
+                status=r.status,
+            ),
         )
         for r in report.readings
+    ]
+    calculated = [
+        CalculatedIndexOut(
+            canonical_name=c.canonical_name,
+            display_name=c.display_name,
+            value=c.value,
+            unit=c.unit,
+            panel=c.panel,
+            loinc_code=c.loinc_code,
+            formula=c.formula,
+            inputs=c.inputs,
+            is_calculated=True,
+            rule_version=c.rule_version,
+        )
+        for c in compute_calculated_biomarkers(report.readings)
     ]
     return ReportDetailOut(
         report_id=report.id,
@@ -159,6 +250,12 @@ def _serialize_report_detail(report: Report) -> ReportDetailOut:
         critical_alerts=critical_alerts,
         clinical_summary=clinical_summary,
         readings=readings_out,
+        source_type=getattr(report, "source_type", "digital_pdf") or "digital_pdf",
+        quality_score=int(getattr(report, "quality_score", 100) or 100),
+        quality_issues=[QualityIssueOut(**item) for item in quality_issues_raw],
+        verification_status=getattr(report, "verification_status", "verified") or "verified",
+        calculated_indices=calculated,
+        tags=json.loads(getattr(report, "tags", None) or "[]"),
     )
 
 
@@ -316,6 +413,52 @@ def _build_abdm_fhir_bundle(report: Report) -> dict[str, Any]:
         else f"{report.report_date}T00:00:00Z"
     )
 
+    patient_id = "patient-local"
+    patient_full_url = f"urn:uuid:{patient_id}"
+    patient_resource: dict[str, Any] = {
+        "resourceType": "Patient",
+        "id": patient_id,
+        "meta": {
+            "profile": [
+                "https://nrces.in/ndhm/fhir/r4/StructureDefinition/Patient"
+            ]
+        },
+        "identifier": [
+            {
+                "system": "urn:meditrack:local-synthetic-id",
+                "value": "local-single-user",
+            }
+        ],
+        "active": True,
+    }
+    diag_report["subject"] = {"reference": patient_full_url, "display": "De-identified Patient"}
+
+    prov_id = f"provenance-{report.id}"
+    provenance_resource: dict[str, Any] = {
+        "resourceType": "Provenance",
+        "id": prov_id,
+        "target": [
+            {"reference": f"urn:uuid:{diag_id}"},
+            *[{"reference": ref["reference"]} for ref in result_refs],
+        ],
+        "recorded": created_iso,
+        "activity": {
+            "coding": [
+                {
+                    "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                    "code": "CREATE",
+                    "display": "create",
+                }
+            ],
+            "text": f"Deterministic evaluation (rule {RULE_VERSION}) after scrubbed extraction ({report.provider_used or 'local'})",
+        },
+        "agent": [
+            {
+                "who": {"display": "MediTrack Deterministic Clinical Engine"},
+            }
+        ],
+    }
+
     return {
         "resourceType": "Bundle",
         "id": f"meditrack-fhir-report-{report.id}",
@@ -327,8 +470,10 @@ def _build_abdm_fhir_bundle(report: Report) -> dict[str, Any]:
         "type": "collection",
         "timestamp": created_iso,
         "entry": [
+            {"fullUrl": patient_full_url, "resource": patient_resource},
             {"fullUrl": f"urn:uuid:{diag_id}", "resource": diag_report},
             *observation_entries,
+            {"fullUrl": f"urn:uuid:{prov_id}", "resource": provenance_resource},
         ],
     }
 
@@ -400,6 +545,10 @@ async def upload_report(
         disclaimer=processed.disclaimer,
         critical_alerts=json.dumps(processed.critical_alerts),
         clinical_summary=json.dumps(processed.clinical_summary),
+        source_type=processed.source_type,
+        quality_score=processed.quality_score,
+        quality_issues=json.dumps(processed.quality_issues),
+        verification_status=processed.verification_status,
     )
     for item in processed.readings:
         ev = item.evaluated
@@ -415,10 +564,27 @@ async def upload_report(
                 status=ev.status,
                 explanation=item.explanation,
                 doctor_questions=json.dumps(item.doctor_questions),
+                extraction_confidence=item.extraction_confidence,
+                rule_version=RULE_VERSION,
             )
         )
 
     db.add(report)
+    db.flush()
+    db.add(
+        TimelineEvent(
+            event_date=report.report_date,
+            event_type="report_upload",
+            title=f"Lab Report Uploaded — {report.lab_name}",
+            notes=f"{len(report.readings)} biomarkers analyzed ({len(processed.critical_alerts)} critical).",
+            report_id=report.id,
+        )
+    )
+    record_audit_event(
+        db,
+        "report_uploaded",
+        f"report_id={report.id} provider={processed.provider_used} readings={len(report.readings)}",
+    )
     db.commit()
     db.refresh(report)
     return _serialize_report_detail(report)
@@ -530,3 +696,369 @@ def get_trends(canonical_name: str, db: Session = Depends(get_db)) -> TrendRespo
         unit=unit,
         points=points,
     )
+
+
+class ReadingCorrectionIn(BaseModel):
+    value: float
+    unit: str = ""
+    ref_min: float | None = None
+    ref_max: float | None = None
+
+
+class TimelineEventIn(BaseModel):
+    event_date: str
+    event_type: str = "note"
+    title: str
+    notes: str = ""
+    report_id: int | None = None
+    canonical_name: str | None = None
+
+
+class ReminderIn(BaseModel):
+    canonical_name: str
+    due_date: str
+    reason: str = ""
+    suggested_by: str = "User"
+
+
+class ReminderPatchIn(BaseModel):
+    completed: bool
+
+
+class AssistantAskIn(BaseModel):
+    question: str
+    consent: bool = False
+
+
+@app.patch("/api/reports/{report_id}/readings/{reading_id}", response_model=ReportDetailOut)
+def correct_report_reading(
+    report_id: int,
+    reading_id: int,
+    body: ReadingCorrectionIn,
+    db: Session = Depends(get_db),
+) -> ReportDetailOut:
+    """Apply a user-verified correction to an extracted reading and recompute status deterministically."""
+    updated = correct_reading_and_recompute(
+        db,
+        report_id,
+        reading_id,
+        value=body.value,
+        unit=body.unit,
+        ref_min=body.ref_min,
+        ref_max=body.ref_max,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Report or reading not found.")
+    return _serialize_report_detail(updated)
+
+
+@app.post("/api/reports/{report_id}/verify", response_model=ReportDetailOut)
+def verify_report(report_id: int, db: Session = Depends(get_db)) -> ReportDetailOut:
+    """Mark an uploaded report as human-verified."""
+    report = (
+        db.query(Report)
+        .options(joinedload(Report.readings))
+        .filter(Report.id == report_id)
+        .first()
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    report.verification_status = "verified"
+    record_audit_event(db, "report_verified", f"report_id={report_id}")
+    db.commit()
+    db.refresh(report)
+    return _serialize_report_detail(report)
+
+
+@app.get("/api/reports/{report_id}/missing")
+def get_report_missing_biomarkers(report_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Identify biomarkers present in prior reports that are absent from this report."""
+    res = get_missing_biomarkers(db, report_id)
+    if res is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return res
+
+
+@app.get("/api/reports/{report_id}/csv")
+def get_report_csv(report_id: int, db: Session = Depends(get_db)) -> Response:
+    """Export report readings as a downloadable CSV file."""
+    csv_text = export_report_csv(db, report_id)
+    if csv_text is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="meditrack-report-{report_id}.csv"'},
+    )
+
+
+@app.get("/api/overview")
+def get_overview(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Return Personal Health Intelligence dashboard overview."""
+    return get_dashboard_overview(db)
+
+
+@app.get("/api/comparisons")
+def get_report_comparison(
+    base_id: int = Query(..., ge=1),
+    target_id: int = Query(..., ge=1),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Deterministically compare two stored laboratory reports in canonical units."""
+    comp = compare_reports(db, base_id, target_id)
+    if comp is None:
+        raise HTTPException(status_code=404, detail="One or both reports not found.")
+    return comp
+
+
+@app.get("/api/biomarkers/passport")
+def list_biomarker_passport(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """Return all tracked biomarkers for the searchable Biomarker Passport."""
+    return get_biomarker_passport_list(db)
+
+
+@app.get("/api/biomarkers/passport/{canonical_name}")
+def get_biomarker_passport(canonical_name: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Return detailed Biomarker Passport profile, metadata, and history."""
+    return get_biomarker_passport_detail(db, canonical_name)
+
+
+@app.get("/api/relationships")
+def list_biomarker_relationships(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Return paired biomarker relationship observations across reports."""
+    return get_biomarker_relationships(db)
+
+
+@app.get("/api/consultations/{report_id}")
+def get_consultation_summary(report_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Build structured Doctor Consultation Assistant summary for a report."""
+    summary = build_consultation_summary(db, report_id)
+    if summary is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return summary
+
+
+@app.get("/api/timeline")
+def list_timeline(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """Return chronological health history timeline."""
+    rows = (
+        db.query(TimelineEvent)
+        .order_by(TimelineEvent.event_date.desc(), TimelineEvent.id.desc())
+        .all()
+    )
+    return [
+        {
+            "id": ev.id,
+            "event_date": ev.event_date,
+            "event_type": ev.event_type,
+            "title": ev.title,
+            "notes": ev.notes,
+            "report_id": ev.report_id,
+            "canonical_name": ev.canonical_name,
+        }
+        for ev in rows
+    ]
+
+
+@app.post("/api/timeline")
+def create_timeline_event(body: TimelineEventIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Add a private user annotation or health event to the local timeline."""
+    if not body.title.strip():
+        raise HTTPException(status_code=400, detail="Timeline event title is required.")
+    ev = TimelineEvent(
+        event_date=body.event_date.strip()[:10],
+        event_type=body.event_type.strip()[:32] or "note",
+        title=body.title.strip()[:200],
+        notes=body.notes.strip(),
+        report_id=body.report_id,
+        canonical_name=body.canonical_name,
+    )
+    db.add(ev)
+    record_audit_event(db, "timeline_note_added", f"type={ev.event_type}")
+    db.commit()
+    db.refresh(ev)
+    return {
+        "id": ev.id,
+        "event_date": ev.event_date,
+        "event_type": ev.event_type,
+        "title": ev.title,
+        "notes": ev.notes,
+        "report_id": ev.report_id,
+        "canonical_name": ev.canonical_name,
+    }
+
+
+@app.delete("/api/timeline/{event_id}")
+def delete_timeline_event(event_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Delete a timeline annotation."""
+    ev = db.query(TimelineEvent).filter(TimelineEvent.id == event_id).first()
+    if ev is None:
+        raise HTTPException(status_code=404, detail="Timeline event not found.")
+    db.delete(ev)
+    db.commit()
+    return {"deleted": True, "id": event_id}
+
+
+@app.get("/api/reminders")
+def list_reminders(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """List user-created or clinician-suggested repeat-test reminders."""
+    rows = db.query(FollowUpReminder).order_by(FollowUpReminder.due_date.asc(), FollowUpReminder.id.asc()).all()
+    return [
+        {
+            "id": rem.id,
+            "canonical_name": rem.canonical_name,
+            "display_name": rem.display_name,
+            "due_date": rem.due_date,
+            "reason": rem.reason,
+            "suggested_by": rem.suggested_by,
+            "completed": rem.completed,
+        }
+        for rem in rows
+    ]
+
+
+@app.post("/api/reminders")
+def create_reminder(body: ReminderIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Create a repeat-test reminder associated with a biomarker."""
+    rem = FollowUpReminder(
+        canonical_name=body.canonical_name.strip(),
+        display_name=get_display_name(body.canonical_name.strip()),
+        due_date=body.due_date.strip()[:10],
+        reason=body.reason.strip(),
+        suggested_by=body.suggested_by.strip()[:64] or "User",
+    )
+    db.add(rem)
+    record_audit_event(db, "reminder_created", f"biomarker={rem.canonical_name}")
+    db.commit()
+    db.refresh(rem)
+    return {
+        "id": rem.id,
+        "canonical_name": rem.canonical_name,
+        "display_name": rem.display_name,
+        "due_date": rem.due_date,
+        "reason": rem.reason,
+        "suggested_by": rem.suggested_by,
+        "completed": rem.completed,
+    }
+
+
+@app.patch("/api/reminders/{reminder_id}")
+def update_reminder(
+    reminder_id: int,
+    body: ReminderPatchIn,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Mark a repeat-test reminder completed or pending."""
+    from datetime import datetime, timezone
+
+    rem = db.query(FollowUpReminder).filter(FollowUpReminder.id == reminder_id).first()
+    if rem is None:
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    rem.completed = body.completed
+    rem.completed_at = datetime.now(timezone.utc) if body.completed else None
+    db.commit()
+    db.refresh(rem)
+    return {
+        "id": rem.id,
+        "canonical_name": rem.canonical_name,
+        "display_name": rem.display_name,
+        "due_date": rem.due_date,
+        "reason": rem.reason,
+        "suggested_by": rem.suggested_by,
+        "completed": rem.completed,
+    }
+
+
+@app.delete("/api/reminders/{reminder_id}")
+def delete_reminder(reminder_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Delete a repeat-test reminder."""
+    rem = db.query(FollowUpReminder).filter(FollowUpReminder.id == reminder_id).first()
+    if rem is None:
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    db.delete(rem)
+    db.commit()
+    return {"deleted": True, "id": reminder_id}
+
+
+@app.get("/api/search")
+def global_search(q: str = Query("", min_length=0), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Global deterministic search across biomarkers, reports, labs, panels, notes, and reminders."""
+    return search_health_data(db, q)
+
+
+@app.post("/api/assistant/ask")
+def ask_assistant(body: AssistantAskIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Answer questions over local health records (cloud synthesis requires explicit consent)."""
+    if not body.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+    return answer_health_question(db, body.question.strip(), consent=body.consent)
+
+
+@app.get("/api/privacy/status")
+def privacy_status(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Return local storage counts, PII protections, AI provider status, and recent audit events."""
+    return get_privacy_status(db)
+
+
+@app.get("/api/exports/backup")
+def export_backup(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Export all local reports, timeline events, and reminders as portable JSON."""
+    return export_all_data_json(db)
+
+
+@app.delete("/api/privacy/clear")
+def clear_privacy_data(confirm: bool = Query(False), db: Session = Depends(get_db)) -> dict[str, int]:
+    """Clear all locally stored health data (requires explicit confirm=true)."""
+    if not confirm:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit confirmation (confirm=true) is required to delete all local data.",
+        )
+    return clear_all_local_data(db)
+
+
+class ReportTagsIn(BaseModel):
+    tags: list[str]
+
+
+@app.get("/api/quality")
+def data_quality_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Return Health Data Quality Center & Extraction Confidence metrics."""
+    return get_data_quality_summary(db)
+
+
+@app.get("/api/organs")
+def organ_explorer(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Return 8 organ-system biomarker groups with latest readings."""
+    return get_organ_explorer(db)
+
+
+@app.get("/api/biomarkers/favorites")
+def get_favorites(db: Session = Depends(get_db)) -> list[str]:
+    """List bookmarked canonical biomarker names."""
+    return list_favorite_biomarkers(db)
+
+
+@app.post("/api/biomarkers/favorites/{canonical_name}")
+def toggle_favorite(canonical_name: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Toggle bookmark state for a biomarker."""
+    return toggle_favorite_biomarker(db, canonical_name)
+
+
+@app.patch("/api/reports/{report_id}/tags", response_model=ReportDetailOut)
+def patch_report_tags(
+    report_id: int,
+    body: ReportTagsIn,
+    db: Session = Depends(get_db),
+) -> ReportDetailOut:
+    """Update user-defined tags on a stored report."""
+    updated = update_report_tags(db, report_id, body.tags)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return _serialize_report_detail(updated)
+
+
+@app.post("/api/privacy/restore")
+def restore_backup(payload: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, int]:
+    """Restore reports, timeline events, and reminders from a MediTrack JSON backup."""
+    return restore_backup_json(db, payload)

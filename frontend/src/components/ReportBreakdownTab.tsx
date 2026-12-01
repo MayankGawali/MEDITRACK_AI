@@ -1,32 +1,45 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Download,
+  Edit3,
   FileText,
+  LayoutGrid,
   Printer,
   Search,
+  ShieldAlert,
+  Table2,
   Trash2,
 } from "lucide-react";
-import { fetchReportFhirBundle } from "@/lib/api";
-import { staggerStyle, useCountUp } from "@/lib/motion";
+import {
+  API_BASE_URL,
+  correctReportReading,
+  fetchMissingBiomarkers,
+  fetchReportFhirBundle,
+  updateReportTags,
+  verifyReport,
+} from "@/lib/api";
 import {
   FLAGGED_STATUS_SET,
   ORGAN_PANELS,
   TREND_BIOMARKERS,
+  type MissingBiomarkersResponse,
   type Reading,
   type ReportDetail,
   type ReportSummary,
 } from "@/lib/types";
 import {
+  EditorialHeader,
   StatusBadge,
   formatNumericValue,
   formatReferenceRange,
-} from "./StatusBadge";
+} from "./ui/DesignSystem";
 
 const PROVIDER_LABELS: Record<string, string> = {
   groq: "Groq",
@@ -48,29 +61,8 @@ const STATUS_SORT_ORDER: Record<string, number> = {
   UNKNOWN: 5,
 };
 
-type ViewMode = "severity" | "panel";
+type ViewMode = "cards" | "table" | "panel";
 type StatusFilter = "all" | "attention" | "normal" | "unknown";
-
-interface IndexedReading {
-  reading: Reading;
-  rowKey: string;
-}
-
-function getReadingPanel(reading: Reading): string {
-  return reading.panel || "Other / Ratios";
-}
-
-function hasReadingClinicalNotes(reading: Reading): boolean {
-  return (
-    FLAGGED_STATUS_SET.has(reading.status) &&
-    (Boolean(reading.explanation) || reading.doctor_questions.length > 0)
-  );
-}
-
-function AnimatedKpiValue({ value }: { value: number }) {
-  const animated = useCountUp(value, 600);
-  return <>{animated}</>;
-}
 
 interface ReportBreakdownTabProps {
   reports: ReportSummary[];
@@ -83,169 +75,57 @@ interface ReportBreakdownTabProps {
   onDismissUploadBanner: () => void;
   onRetryLoad: () => void;
   onSelectReport: (reportId: number) => void;
+  onReportUpdated: (updated: ReportDetail) => void;
   onDeleteReport: (reportId: number) => void;
   onNavigateToUpload: () => void;
   onOpenTrend: (canonicalName: string) => void;
 }
 
-function BiomarkerTableRows({
-  readings,
-  showPanelColumn,
-  isLastGroup = true,
-  isRowExpanded,
-  onToggleRow,
-  onOpenTrend,
-}: {
-  readings: IndexedReading[];
-  showPanelColumn: boolean;
-  isLastGroup?: boolean;
-  isRowExpanded: (rowKey: string) => boolean;
-  onToggleRow: (rowKey: string) => void;
-  onOpenTrend: (canonicalName: string) => void;
-}) {
-  const notesColSpan = showPanelColumn ? 5 : 4;
+function RangeBarVisual({ reading }: { reading: Reading }) {
+  if (reading.ref_min === null && reading.ref_max === null) {
+    return (
+      <div className="mt-3 rounded-lg bg-[#FAF9F4] px-3 py-2 text-[11px] text-[#6E7F7A]">
+        Reference interval not specified on report
+      </div>
+    );
+  }
+  const min = reading.ref_min ?? 0;
+  const max = reading.ref_max ?? Math.max(reading.value * 1.3, min * 1.5, 10);
+  const span = Math.max(max - min, 1);
+  const padMin = min >= 0 ? Math.max(0, min - span * 0.25) : min - span * 0.25;
+  const padMax = max + span * 0.25;
+  const total = Math.max(padMax - padMin, 1);
+  const bandLeft = ((min - padMin) / total) * 100;
+  const bandWidth = Math.max(8, ((max - min) / total) * 100);
+  const markerPct = Math.min(
+    96,
+    Math.max(4, ((reading.value - padMin) / total) * 100)
+  );
+  const barColor =
+    reading.status === "NORMAL"
+      ? "bg-[#397F79]"
+      : reading.status === "BORDERLINE"
+        ? "bg-[#C4842D]"
+        : reading.status === "CRITICAL"
+          ? "bg-[#B94A48]"
+          : "bg-[#C86D51]";
 
   return (
-    <>
-      {readings.map(({ reading, rowKey }, idx) => {
-        const hasClinicalNotes = hasReadingClinicalNotes(reading);
-        const isExpanded = hasClinicalNotes && isRowExpanded(rowKey);
-        const isCritical = reading.status === "CRITICAL";
-        const isVeryLastRow = isLastGroup && idx === readings.length - 1;
-
-        return (
-          <tbody key={rowKey} className="print-atomic">
-            <tr
-              className={`transition-colors ${
-                isCritical
-                  ? "border-l-[3px] border-l-[#E11D48] bg-[#260911]/60 hover:bg-[#310B16]/75"
-                  : "hover:bg-[#1B0F14]"
-              } ${
-                hasClinicalNotes
-                  ? isExpanded
-                    ? "border-b-0"
-                    : isVeryLastRow
-                    ? "border-b-0"
-                    : "border-b border-[#25161D] print:border-b-0"
-                  : isVeryLastRow
-                  ? "border-b-0"
-                  : "border-b border-[#25161D]"
-              }`}
-            >
-              <td className="px-4 py-3.5 align-top">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-[#F8F2F3]">
-                    {reading.display_name}
-                  </span>
-                  {reading.loinc_code && (
-                    <span className="font-mono text-[11px] text-[#B5A0A8]">
-                      {reading.loinc_code}
-                    </span>
-                  )}
-                </div>
-                {reading.raw_name !== reading.display_name && (
-                  <p className="mt-0.5 text-xs text-[#B5A0A8]">
-                    Reported as {reading.raw_name}
-                  </p>
-                )}
-                {hasClinicalNotes && (
-                  <button
-                    type="button"
-                    onClick={() => onToggleRow(rowKey)}
-                    aria-expanded={isExpanded}
-                    className="no-print mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#FDA4AF] transition hover:text-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
-                  >
-                    {isExpanded ? (
-                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <ChevronRight
-                        className="h-3.5 w-3.5"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span>
-                      {isExpanded ? "Hide explanation" : "View explanation"}
-                    </span>
-                  </button>
-                )}
-              </td>
-
-              {showPanelColumn && (
-                <td className="px-4 py-3.5 align-top text-xs text-[#C7B6BC]">
-                  {getReadingPanel(reading)}
-                </td>
-              )}
-
-              <td className="whitespace-nowrap px-4 py-3.5 text-right align-top tabular-nums">
-                <span className="font-mono text-sm font-bold text-[#F8F2F3] tabular-nums">
-                  {formatNumericValue(reading.value)}
-                </span>{" "}
-                <span className="text-xs text-[#C7B6BC]">{reading.unit}</span>
-              </td>
-
-              <td className="whitespace-nowrap px-4 py-3.5 text-right align-top font-mono text-xs text-[#C7B6BC] tabular-nums">
-                {formatReferenceRange(
-                  reading.ref_min,
-                  reading.ref_max,
-                  reading.unit
-                )}
-              </td>
-
-              <td className="px-4 py-3.5 align-top">
-                <StatusBadge status={reading.status} />
-              </td>
-
-              <td className="no-print px-4 py-3.5 text-right align-top">
-                {TREND_SUPPORTED_SET.has(reading.canonical_name) ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenTrend(reading.canonical_name)}
-                    className="rounded-lg px-2.5 py-1 text-xs font-semibold text-[#FDA4AF] transition-colors hover:bg-[#2A131B] hover:text-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
-                  >
-                    Trend
-                  </button>
-                ) : (
-                  <span className="text-xs text-[#B5A0A8]">—</span>
-                )}
-              </td>
-            </tr>
-
-            {hasClinicalNotes && (
-              <tr
-                className={`${
-                  isExpanded ? "table-row" : "hidden print:table-row"
-                } border-b border-[#25161D] bg-[#170D11] ${
-                  isCritical ? "border-l-[3px] border-l-[#E11D48]" : ""
-                }`}
-              >
-                <td colSpan={notesColSpan} className="px-4 pt-1 pb-4">
-                  <div className="space-y-2 border-l-2 border-[#442833] pl-3.5">
-                    {reading.explanation && (
-                      <p className="text-sm leading-5 text-[#F8F2F3]">
-                        {reading.explanation}
-                      </p>
-                    )}
-                    {reading.doctor_questions.length > 0 && (
-                      <div className="text-xs text-[#C7B6BC]">
-                        <span className="font-semibold text-[#FDA4AF]">
-                          Questions for Your Doctor:
-                        </span>
-                        <ul className="mt-1 list-disc space-y-1 pl-4">
-                          {reading.doctor_questions.map((question, qIdx) => (
-                            <li key={qIdx}>{question}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                </td>
-                <td className="no-print" />
-              </tr>
-            )}
-          </tbody>
-        );
-      })}
-    </>
+    <div className="mt-3">
+      <div className="relative h-3 w-full overflow-hidden rounded-full border border-[#D8D4C5] bg-[#F3F0E5]">
+        <div
+          className="absolute inset-y-0 bg-[#A8C5AF]/55"
+          style={{ left: `${bandLeft}%`, width: `${bandWidth}%` }}
+        />
+        <div
+          className={`absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow ${barColor}`}
+          style={{ left: `${markerPct}%` }}
+        />
+      </div>
+      <div className="mt-1 flex justify-between font-mono text-[10px] text-[#6E7F7A] tabular-nums">
+        <span>{formatReferenceRange(reading.ref_min, reading.ref_max, reading.unit)}</span>
+      </div>
+    </div>
   );
 }
 
@@ -256,716 +136,1020 @@ export function ReportBreakdownTab({
   isDeleting,
   errorMessage,
   justUploadedReportId,
-  uploadDurationSec = null,
+  uploadDurationSec,
   onDismissUploadBanner,
   onRetryLoad,
   onSelectReport,
+  onReportUpdated,
   onDeleteReport,
   onNavigateToUpload,
   onOpenTrend,
 }: ReportBreakdownTabProps) {
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>("severity");
+  const [viewMode, setViewMode] = useState<ViewMode>("cards");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [isExportingFhir, setIsExportingFhir] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
-  const [expandedOverride, setExpandedOverride] = useState<{
-    reportId: number;
-    map: Record<string, boolean>;
-  } | null>(null);
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [fhirBusy, setFhirBusy] = useState(false);
+  const [editingReading, setEditingReading] = useState<Reading | null>(null);
+  const [provenanceReading, setProvenanceReading] = useState<Reading | null>(null);
+  const [tagInput, setTagInput] = useState("");
+  const [editValue, setEditValue] = useState("");
+  const [editUnit, setEditUnit] = useState("");
+  const [editMin, setEditMin] = useState("");
+  const [editMax, setEditMax] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [missingData, setMissingData] =
+    useState<MissingBiomarkersResponse | null>(null);
 
-  const { sortedReadings, normalCount, flaggedCount, defaultExpandedKey } =
-    useMemo(() => {
-      if (!activeReport) {
-        return {
-          sortedReadings: [] as IndexedReading[],
-          normalCount: 0,
-          flaggedCount: 0,
-          defaultExpandedKey: null as string | null,
-        };
-      }
-
-      const sortedRaw = [...activeReport.readings].sort(
-        (a, b) =>
-          (STATUS_SORT_ORDER[a.status] ?? 99) -
-          (STATUS_SORT_ORDER[b.status] ?? 99)
-      );
-
-      let normal = 0;
-      let flagged = 0;
-      let firstNotesKey: string | null = null;
-
-      const indexed: IndexedReading[] = sortedRaw.map((reading, idx) => {
-        const rowKey = `${reading.canonical_name}-${idx}`;
-        if (FLAGGED_STATUS_SET.has(reading.status)) {
-          flagged += 1;
-        } else if (reading.status === "NORMAL") {
-          normal += 1;
-        }
-        if (firstNotesKey === null && hasReadingClinicalNotes(reading)) {
-          firstNotesKey = rowKey;
-        }
-        return { reading, rowKey };
+  useEffect(() => {
+    let cancelled = false;
+    const reportId = activeReport?.report_id;
+    if (!reportId) return;
+    fetchMissingBiomarkers(reportId)
+      .then((res) => {
+        if (!cancelled) setMissingData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setMissingData(null);
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeReport?.report_id]);
 
-      return {
-        sortedReadings: indexed,
-        normalCount: normal,
-        flaggedCount: flagged,
-        defaultExpandedKey: firstNotesKey,
-      };
-    }, [activeReport]);
-
-  const unknownCount = Math.max(
-    0,
-    sortedReadings.length - normalCount - flaggedCount
-  );
-  const effectiveStatusFilter: StatusFilter =
-    statusFilter === "unknown" && unknownCount === 0 ? "all" : statusFilter;
-
-  const filteredReadings = useMemo(() => {
+  const sortedReadings = useMemo(() => {
+    const list = activeReport?.readings ?? [];
     const q = searchQuery.trim().toLowerCase();
-    return sortedReadings.filter(({ reading }) => {
-      if (
-        effectiveStatusFilter === "attention" &&
-        !FLAGGED_STATUS_SET.has(reading.status)
-      ) {
-        return false;
-      }
-      if (effectiveStatusFilter === "normal" && reading.status !== "NORMAL") {
-        return false;
-      }
-      if (effectiveStatusFilter === "unknown" && reading.status !== "UNKNOWN") {
-        return false;
-      }
-      if (!q) return true;
-      const panel = getReadingPanel(reading).toLowerCase();
-      return (
-        reading.display_name.toLowerCase().includes(q) ||
-        reading.raw_name.toLowerCase().includes(q) ||
-        reading.canonical_name.toLowerCase().includes(q) ||
-        reading.status.toLowerCase().includes(q) ||
-        panel.includes(q) ||
-        (reading.loinc_code?.toLowerCase().includes(q) ?? false)
+    return list
+      .map((reading, idx) => ({
+        reading,
+        rowKey: `${reading.canonical_name}-${reading.id ?? idx}`,
+      }))
+      .filter(({ reading }) => {
+        if (
+          statusFilter === "attention" &&
+          !FLAGGED_STATUS_SET.has(reading.status)
+        ) {
+          return false;
+        }
+        if (statusFilter === "normal" && reading.status !== "NORMAL") {
+          return false;
+        }
+        if (statusFilter === "unknown" && reading.status !== "UNKNOWN") {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          reading.display_name.toLowerCase().includes(q) ||
+          reading.raw_name.toLowerCase().includes(q) ||
+          reading.canonical_name.toLowerCase().includes(q) ||
+          (reading.panel ?? "").toLowerCase().includes(q)
+        );
+      })
+      .sort(
+        (a, b) =>
+          (STATUS_SORT_ORDER[a.reading.status] ?? 9) -
+          (STATUS_SORT_ORDER[b.reading.status] ?? 9)
       );
-    });
-  }, [sortedReadings, effectiveStatusFilter, searchQuery]);
+  }, [activeReport, searchQuery, statusFilter]);
+
+  const defaultExpandedKey = useMemo(() => {
+    const firstFlagged = sortedReadings.find(({ reading }) =>
+      FLAGGED_STATUS_SET.has(reading.status)
+    );
+    return firstFlagged?.rowKey ?? null;
+  }, [sortedReadings]);
 
   const panelGroups = useMemo(() => {
-    const byPanel = new Map<string, IndexedReading[]>();
-    for (const item of filteredReadings) {
-      const panelName = getReadingPanel(item.reading);
-      const bucket = byPanel.get(panelName) ?? [];
-      bucket.push(item);
-      byPanel.set(panelName, bucket);
+    const map = new Map<string, typeof sortedReadings>();
+    for (const panel of ORGAN_PANELS) map.set(panel, []);
+    for (const item of sortedReadings) {
+      const panel = item.reading.panel || "Other / Ratios";
+      if (!map.has(panel)) map.set(panel, []);
+      map.get(panel)!.push(item);
     }
+    return Array.from(map.entries()).filter(([, items]) => items.length > 0);
+  }, [sortedReadings]);
 
-    const ordered: Array<{ panel: string; items: IndexedReading[] }> = [];
-    for (const panel of ORGAN_PANELS) {
-      const items = byPanel.get(panel);
-      if (items && items.length > 0) {
-        ordered.push({ panel, items });
-        byPanel.delete(panel);
-      }
-    }
-    for (const [panel, items] of byPanel.entries()) {
-      ordered.push({ panel, items });
-    }
-    return ordered;
-  }, [filteredReadings]);
-
-  function isRowExpanded(rowKey: string): boolean {
-    if (
-      activeReport &&
-      expandedOverride &&
-      expandedOverride.reportId === activeReport.report_id &&
-      rowKey in expandedOverride.map
-    ) {
-      return expandedOverride.map[rowKey];
-    }
-    return rowKey === defaultExpandedKey;
+  function openEditModal(reading: Reading) {
+    setEditingReading(reading);
+    setEditValue(String(reading.value));
+    setEditUnit(reading.unit);
+    setEditMin(reading.ref_min !== null ? String(reading.ref_min) : "");
+    setEditMax(reading.ref_max !== null ? String(reading.ref_max) : "");
   }
 
-  function handleToggleRow(rowKey: string) {
-    if (!activeReport) return;
-    setExpandedOverride((prev) => {
-      const baseMap =
-        prev && prev.reportId === activeReport.report_id
-          ? prev.map
-          : defaultExpandedKey
-          ? { [defaultExpandedKey]: true }
-          : {};
-      const current = baseMap[rowKey] ?? false;
-      return {
-        reportId: activeReport.report_id,
-        map: {
-          ...baseMap,
-          [rowKey]: !current,
-        },
-      };
-    });
+  async function submitEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeReport || !editingReading?.id) return;
+    const parsedVal = Number(editValue);
+    if (!Number.isFinite(parsedVal)) return;
+    setSavingEdit(true);
+    try {
+      const updated = await correctReportReading(
+        activeReport.report_id,
+        editingReading.id,
+        {
+          value: parsedVal,
+          unit: editUnit.trim(),
+          ref_min: editMin.trim() ? Number(editMin) : null,
+          ref_max: editMax.trim() ? Number(editMax) : null,
+        }
+      );
+      onReportUpdated(updated);
+      setEditingReading(null);
+    } finally {
+      setSavingEdit(false);
+    }
   }
 
-  async function handleExportFhir() {
+  async function handleDownloadFhir() {
     if (!activeReport) return;
-    setIsExportingFhir(true);
-    setExportError(null);
+    setFhirBusy(true);
     try {
       const bundle = await fetchReportFhirBundle(activeReport.report_id);
-      const jsonBlob = new Blob([JSON.stringify(bundle, null, 2)], {
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], {
         type: "application/fhir+json",
       });
-      const url = URL.createObjectURL(jsonBlob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `meditrack_fhir_${activeReport.report_date}.json`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (error) {
-      setExportError(
-        error instanceof Error
-          ? error.message
-          : "Failed to export FHIR R4 bundle."
-      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `meditrack-fhir-report-${activeReport.report_id}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
     } finally {
-      setIsExportingFhir(false);
+      setFhirBusy(false);
     }
   }
 
-  function handlePrintDoctorBrief() {
-    if (typeof window !== "undefined") {
-      window.print();
-    }
-  }
-
-  if (reports.length === 0 && !activeReport && !isLoading) {
+  if (isLoading) {
     return (
-      <section className="animate-enter mx-auto max-w-2xl space-y-4">
-        {errorMessage && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#F43F5E]/45 bg-[#330914] px-4 py-3 text-sm text-[#FECDD3]"
-          >
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle
-                className="mt-0.5 h-4 w-4 shrink-0 text-[#FB7185]"
-                aria-hidden="true"
-              />
-              <span>{errorMessage}</span>
-            </div>
-            <button
-              type="button"
-              onClick={onRetryLoad}
-              className="rounded-lg border border-[#F43F5E]/45 bg-[#1C070D] px-3 py-1.5 text-xs font-semibold text-[#FECDD3] transition-all duration-150 ease-out hover:bg-[#2B0A13] active:scale-[0.98]"
-            >
-              Retry
-            </button>
-          </div>
-        )}
-        <div className="rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-12 text-center shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
-          <FileText
-            className="mx-auto h-6 w-6 text-[#FB7185]"
-            aria-hidden="true"
-          />
-          <h1 className="font-display mt-3 text-lg font-semibold text-[#F8F2F3]">
-            No reports yet
-          </h1>
-          <button
-            type="button"
-            onClick={onNavigateToUpload}
-            className="group mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[#C8102E] px-4 text-sm font-semibold text-white transition-all duration-150 ease-out hover:bg-[#DC2140] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
-          >
-            <span>Upload report</span>
-            <ArrowRight
-              className="h-4 w-4 transition-transform duration-150 ease-out group-hover:translate-x-1"
-              aria-hidden="true"
-            />
-          </button>
-        </div>
-      </section>
+      <div className="space-y-4">
+        <div className="h-24 animate-pulse rounded-2xl border border-[#D8D4C5] bg-white" />
+        <div className="h-64 animate-pulse rounded-2xl border border-[#D8D4C5] bg-white" />
+      </div>
     );
   }
 
-  const isConfirmingCurrent =
-    activeReport !== null && confirmDeleteId === activeReport.report_id;
-  const showPanelColumn = viewMode === "severity";
+  if (errorMessage) {
+    return (
+      <div className="rounded-2xl border border-[#B94A48]/40 bg-[#FBEAEA] p-6 text-sm text-[#9A2F2E]">
+        <p className="font-semibold">Unable to load report</p>
+        <p className="mt-1">{errorMessage}</p>
+        <button
+          type="button"
+          onClick={onRetryLoad}
+          className="mt-4 rounded-full bg-[#B94A48] px-4 py-2 text-xs font-semibold text-white"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (!activeReport || reports.length === 0) {
+    return (
+      <div className="med-card rounded-2xl p-10 text-center">
+        <FileText className="mx-auto h-8 w-8 text-[#6E7F7A]" />
+        <h2 className="mt-3 font-editorial text-xl font-bold text-[#244B43]">
+          No laboratory reports uploaded yet
+        </h2>
+        <p className="mt-1 text-sm text-[#4A5D58]">
+          Upload your first PDF or scanned lab report to view deterministic
+          clinical scoring and guidance.
+        </p>
+        <button
+          type="button"
+          onClick={onNavigateToUpload}
+          className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#244B43] px-5 py-2.5 text-xs font-semibold text-white"
+        >
+          <span>Upload Lab Report</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+    );
+  }
+
+  const total = Math.max(activeReport.readings.length, 1);
+  const normalCount = activeReport.readings.filter(
+    (r) => r.status === "NORMAL"
+  ).length;
+  const borderlineCount = activeReport.readings.filter(
+    (r) => r.status === "BORDERLINE"
+  ).length;
+  const outCount = activeReport.readings.filter((r) =>
+    ["CRITICAL", "HIGH", "LOW"].includes(r.status)
+  ).length;
+  const unknownCount = activeReport.readings.filter(
+    (r) => r.status === "UNKNOWN"
+  ).length;
+
+  const summaryBars = [
+    {
+      label: "Within Range",
+      pct: Math.round((normalCount / total) * 100),
+      color: "bg-[#244B43]",
+    },
+    {
+      label: "Borderline",
+      pct: Math.round((borderlineCount / total) * 100),
+      color: "bg-[#C4842D]",
+    },
+    {
+      label: "Out of Range",
+      pct: Math.round((outCount / total) * 100),
+      color: "bg-[#B94A48]",
+    },
+    {
+      label: "Unclassified",
+      pct: Math.round((unknownCount / total) * 100),
+      color: "bg-[#9CA3AF]",
+    },
+  ];
+
+  const renderTable = (items: typeof sortedReadings) => (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-left text-sm">
+        <thead>
+          <tr className="border-b border-[#E4E0D3] bg-[#F3F0E5] text-xs font-semibold uppercase tracking-wider text-[#4A5D58]">
+            <th className="px-4 py-3">Biomarker</th>
+            <th className="px-4 py-3">Measured</th>
+            <th className="px-4 py-3">Reference Interval</th>
+            <th className="px-4 py-3">Status</th>
+            <th className="px-4 py-3 text-right no-print">Actions</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-[#E4E0D3] bg-white">
+          {items.map(({ reading, rowKey }) => {
+            const hasNotes =
+              FLAGGED_STATUS_SET.has(reading.status) &&
+              (Boolean(reading.explanation) ||
+                reading.doctor_questions.length > 0);
+            const isExpanded =
+              rowKey in expandedKeys
+                ? Boolean(expandedKeys[rowKey])
+                : rowKey === defaultExpandedKey;
+            return (
+              <Fragment key={rowKey}>
+                <tr className="transition-colors hover:bg-[#FAF9F4]">
+                  <td className="px-4 py-3 align-top">
+                    <div className="flex items-start gap-2">
+                      {hasNotes ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedKeys((prev) => ({
+                              ...prev,
+                              [rowKey]: !isExpanded,
+                            }))
+                          }
+                          className="mt-0.5 text-[#6E7F7A] hover:text-[#1A2E29] no-print"
+                          aria-label={`Toggle details for ${reading.display_name}`}
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="h-4 w-4" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                        </button>
+                      ) : (
+                        <span className="w-4 shrink-0" />
+                      )}
+                      <div>
+                        <p className="font-semibold text-[#1A2E29]">
+                          {reading.display_name}
+                        </p>
+                        <p className="text-xs text-[#6E7F7A]">
+                          Raw: {reading.raw_name}
+                          {reading.loinc_code
+                            ? ` · LOINC ${reading.loinc_code}`
+                            : ""}
+                          {typeof reading.extraction_confidence === "number"
+                            ? ` · Conf ${Math.round(
+                                reading.extraction_confidence * 100
+                              )}%`
+                            : ""}
+                        </p>
+                        {reading.is_user_corrected && (
+                          <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#E2EEE6] px-2 py-0.5 text-[10px] font-medium text-[#244B43]">
+                            <CheckCircle2 className="h-3 w-3" />
+                            User Verified
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 align-top font-mono font-semibold text-[#1A2E29] tabular-nums">
+                    {formatNumericValue(reading.value)} {reading.unit}
+                  </td>
+                  <td className="px-4 py-3 align-top font-mono text-xs text-[#4A5D58] tabular-nums">
+                    {formatReferenceRange(
+                      reading.ref_min,
+                      reading.ref_max,
+                      reading.unit
+                    )}
+                  </td>
+                  <td className="px-4 py-3 align-top">
+                    <StatusBadge status={reading.status} />
+                  </td>
+                  <td className="px-4 py-3 align-top text-right no-print">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setProvenanceReading(reading)}
+                        className="rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[11px] font-medium text-[#244B43] hover:bg-[#F3F0E5]"
+                      >
+                        Provenance
+                      </button>
+                      {reading.id && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(reading)}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[11px] font-medium text-[#4A5D58] hover:bg-[#F3F0E5]"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          <span>Verify</span>
+                        </button>
+                      )}
+                      {TREND_SUPPORTED_SET.has(reading.canonical_name) && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenTrend(reading.canonical_name)}
+                          className="rounded-full border border-[#397F79]/30 bg-[#DCEDEA] px-2.5 py-1 text-[11px] font-semibold text-[#244B43]"
+                        >
+                          Trend
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+                {hasNotes && isExpanded && (
+                  <tr className="bg-[#FAF9F4] print-atomic">
+                    <td colSpan={5} className="px-10 py-3">
+                      <div className="rounded-xl border border-[#E4E0D3] bg-white p-3.5 text-xs text-[#4A5D58]">
+                        {reading.explanation && (
+                          <p className="leading-relaxed text-[#1A2E29]">
+                            {reading.explanation}
+                          </p>
+                        )}
+                        {reading.doctor_questions.length > 0 && (
+                          <div className="mt-2 border-t border-[#E4E0D3] pt-2">
+                            <p className="font-semibold text-[#244B43]">
+                              Questions for your doctor:
+                            </p>
+                            <ul className="mt-1 list-disc space-y-1 pl-4">
+                              {reading.doctor_questions.map((q, qi) => (
+                                <li key={qi}>{q}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 
   return (
-    <section aria-labelledby="breakdown-heading" className="space-y-6">
-      <div className="no-print flex flex-col justify-between gap-3 border-b border-[#2C1B22] pb-4 lg:flex-row lg:items-center">
-        <div className="flex flex-wrap items-center gap-3">
-          <label
-            htmlFor="report-selector"
-            className="text-xs font-medium text-[#CABAC0]"
-          >
-            Report
-          </label>
-          <select
-            id="report-selector"
-            value={activeReport?.report_id ?? ""}
-            onChange={(e) => {
-              setConfirmDeleteId(null);
-              setExportError(null);
-              const id = Number(e.target.value);
-              if (!Number.isNaN(id)) onSelectReport(id);
-            }}
-            disabled={isLoading || isDeleting || reports.length === 0}
-            className="h-9 w-full min-w-0 max-w-full rounded-lg border border-[#3B232D] bg-[#12090D] px-3 text-sm text-[#F8F2F3] focus:border-[#FB7185] focus:outline-none sm:w-auto sm:max-w-lg"
-          >
-            {reports.map((item) => (
-              <option key={item.report_id} value={item.report_id}>
-                {item.report_date} — {item.lab_name} ({item.flagged_count}{" "}
-                flagged)
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {activeReport && (
-            <>
-              <button
-                type="button"
-                onClick={handlePrintDoctorBrief}
-                disabled={isLoading}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#C8102E] px-3.5 text-xs font-semibold text-white transition-all duration-150 ease-out hover:bg-[#DC2140] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:opacity-50"
-              >
-                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Print / Save Doctor Brief</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExportFhir()}
-                disabled={isLoading || isExportingFhir}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#3B232D] bg-[#12090D] px-3 text-xs font-medium text-[#F8F2F3] transition-all duration-150 ease-out hover:border-[#4F2D3A] hover:bg-[#1B0F14] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:opacity-50"
-              >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  {isExportingFhir ? "Exporting..." : "Export FHIR R4"}
-                </span>
-              </button>
-            </>
-          )}
-
-          {activeReport && !isConfirmingCurrent && (
-            <button
-              type="button"
-              onClick={() => setConfirmDeleteId(activeReport.report_id)}
-              disabled={isLoading || isDeleting}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-transparent px-3 text-xs font-medium text-[#CABAC0] transition-all duration-150 ease-out hover:border-[#F43F5E]/40 hover:bg-[#2F0A14] hover:text-[#FECDD3] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185] disabled:opacity-50"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Delete Report</span>
-            </button>
-          )}
-
-          {activeReport && isConfirmingCurrent && (
-            <div className="inline-flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmDeleteId(null);
-                  onDeleteReport(activeReport.report_id);
-                }}
-                disabled={isDeleting}
-                className="h-9 rounded-lg bg-[#E11D48] px-3 text-xs font-semibold text-white transition-all duration-150 ease-out hover:bg-[#F43F5E] active:scale-[0.98] disabled:opacity-50"
-              >
-                {isDeleting ? "Deleting..." : "Confirm Delete"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteId(null)}
-                disabled={isDeleting}
-                className="h-9 rounded-lg border border-[#3B232D] bg-[#12090D] px-3 text-xs font-medium text-[#F8F2F3] transition-all duration-150 ease-out hover:bg-[#1B0F14] active:scale-[0.98]"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {activeReport && justUploadedReportId === activeReport.report_id && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="no-print animate-enter flex items-center justify-between gap-3 rounded-xl border border-[#10B981]/35 bg-[#082118] px-4 py-2.5 text-sm text-[#A7F3D0]"
-        >
+    <div className="space-y-6">
+      {justUploadedReportId === activeReport.report_id && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#244B43]/30 bg-[#E2EEE6] px-4 py-3 text-sm text-[#244B43] no-print">
           <span>
-            Report #{activeReport.report_id} analyzed and saved locally.
+            Report analyzed and scored deterministically
+            {uploadDurationSec ? ` in ${uploadDurationSec}s` : ""}.
           </span>
           <button
             type="button"
             onClick={onDismissUploadBanner}
-            className="rounded-lg px-2 py-1 text-xs font-semibold text-[#A7F3D0] transition hover:underline active:scale-[0.98]"
+            className="text-xs font-semibold underline"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      {(errorMessage || exportError) && (
-        <div
-          role="alert"
-          className="no-print flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#F43F5E]/45 bg-[#330914] px-4 py-3 text-sm text-[#FECDD3]"
-        >
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle
-              className="mt-0.5 h-4 w-4 shrink-0 text-[#FB7185]"
-              aria-hidden="true"
-            />
-            <span>{errorMessage || exportError}</span>
-          </div>
-          {errorMessage && (
+      <EditorialHeader
+        title="Biomarkers & Lab Results"
+        subtitle={`${activeReport.lab_name} · Report Date: ${activeReport.report_date} · Quality Score: ${activeReport.quality_score ?? 100}/100${activeReport.provider_used ? ` · Analyzed via ${PROVIDER_LABELS[activeReport.provider_used] ?? activeReport.provider_used}` : ""}`}
+        actions={
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            <select
+              aria-label="Select report"
+              value={activeReport.report_id}
+              onChange={(e) => onSelectReport(Number(e.target.value))}
+              className="rounded-full border border-[#D8D4C5] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1A2E29]"
+            >
+              {reports.map((rep) => (
+                <option key={rep.report_id} value={rep.report_id}>
+                  {rep.report_date} · {rep.lab_name}
+                </option>
+              ))}
+            </select>
+            <a
+              href={`${API_BASE_URL}/api/reports/${activeReport.report_id}/csv`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#D8D4C5] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1A2E29] hover:bg-[#F3F0E5]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>CSV</span>
+            </a>
             <button
               type="button"
-              onClick={onRetryLoad}
-              className="rounded-lg border border-[#F43F5E]/45 bg-[#1C070D] px-3 py-1.5 text-xs font-semibold text-[#FECDD3] transition-all duration-150 ease-out hover:bg-[#2B0A13] active:scale-[0.98]"
+              disabled={fhirBusy}
+              onClick={handleDownloadFhir}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#D8D4C5] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1A2E29] hover:bg-[#F3F0E5]"
             >
-              Retry
+              <Download className="h-3.5 w-3.5" />
+              <span>{fhirBusy ? "Exporting…" : "FHIR R4"}</span>
             </button>
-          )}
-        </div>
-      )}
-
-      {isLoading && (
-        <div className="space-y-4">
-          <h1 id="breakdown-heading" className="sr-only">
-            Report Breakdown
-          </h1>
-          <div className="rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
-            <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-              <div className="space-y-2.5">
-                <div className="skeleton-shimmer h-6 w-64 rounded" />
-                <div className="skeleton-shimmer h-3.5 w-48 rounded" />
-              </div>
-              <div className="grid grid-cols-3 gap-6">
-                <div className="skeleton-shimmer h-12 w-20 rounded-lg" />
-                <div className="skeleton-shimmer h-12 w-20 rounded-lg" />
-                <div className="skeleton-shimmer h-12 w-24 rounded-lg" />
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#D8D4C5] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1A2E29] hover:bg-[#F3F0E5]"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>Print</span>
+            </button>
+            {confirmDeleteId === activeReport.report_id ? (
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => {
+                  onDeleteReport(activeReport.report_id);
+                  setConfirmDeleteId(null);
+                }}
+                className="rounded-full bg-[#B94A48] px-3.5 py-1.5 text-xs font-semibold text-white"
+              >
+                Confirm Delete
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteId(activeReport.report_id)}
+                className="inline-flex items-center gap-1 rounded-full border border-[#B94A48]/40 bg-[#FBEAEA] px-3 py-1.5 text-xs font-medium text-[#9A2F2E]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
-          <div className="space-y-3 rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
-            {[0, 1, 2, 3, 4].map((idx) => (
-              <div
-                key={idx}
-                className="skeleton-shimmer h-9 w-full rounded-lg"
-              />
+        }
+      />
+
+      {activeReport.verification_status === "needs_review" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#C4842D]/40 bg-[#F7EEDB] p-4 text-xs text-[#8F5B14] no-print">
+          <div className="space-y-1">
+            <p className="flex items-center gap-1.5 font-semibold">
+              <ShieldAlert className="h-4 w-4" />
+              Human Verification Recommended (Quality Score:{" "}
+              {activeReport.quality_score}/100)
+            </p>
+            {(activeReport.quality_issues ?? []).slice(0, 3).map((iss, idx) => (
+              <p key={idx}>• {iss.message}</p>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={async () => {
+              const updated = await verifyReport(activeReport.report_id);
+              onReportUpdated(updated);
+            }}
+            className="rounded-full bg-[#8F5B14] px-4 py-1.5 text-xs font-semibold text-white"
+          >
+            Mark Verified
+          </button>
         </div>
       )}
 
-      {!isLoading && activeReport && (
-        <>
-          <div className="hidden border-b border-[#E5E5E5] pb-3 print:block">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#0F172A]">
-              MediTrack Clinical Doctor Brief
-            </p>
-            <p className="text-xs text-[#475569]">
-              De-identified consultation summary — status flags computed
-              deterministically from printed lab ranges.
-            </p>
-          </div>
+      {activeReport.critical_alerts.length > 0 && (
+        <div className="rounded-2xl border border-[#B94A48]/40 bg-[#FBEAEA] p-4 text-sm text-[#9A2F2E]">
+          <p className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="h-4 w-4" />
+            Critical Thresholds Detected — Prompt Medical Review Recommended
+          </p>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
+            {activeReport.critical_alerts.map((alert, idx) => (
+              <li key={idx}>{alert}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
-          <div
-            key={`summary-${activeReport.report_id}`}
-            style={staggerStyle(0)}
-            className="print-break-inside-avoid animate-enter rounded-2xl border border-[#2C1B22] bg-[#130A0E] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
+      {/* Report Tags Bar */}
+      <div className="flex flex-wrap items-center gap-2 no-print">
+        {(activeReport.tags ?? []).map((t) => (
+          <span
+            key={t}
+            className="inline-flex items-center gap-1 rounded-full border border-[#2B3F39]/25 bg-[#E9DFC9] px-3 py-1 text-xs font-medium text-[#1A2E29]"
           >
-            <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between print:flex-row print:items-center print:justify-between">
-              <div>
-                <h1
-                  id="breakdown-heading"
-                  className="font-display text-2xl font-bold tracking-tight text-[#F8F2F3]"
-                >
-                  {activeReport.lab_name}
-                </h1>
-                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#CABAC0] tabular-nums">
-                  <span className="whitespace-nowrap">
-                    Report Date: {activeReport.report_date}
-                  </span>
-                  {activeReport.provider_used && (
-                    <span className="no-print whitespace-nowrap">
-                      Analyzed via{" "}
-                      {PROVIDER_LABELS[activeReport.provider_used] ??
-                        activeReport.provider_used}
-                    </span>
-                  )}
-                  {typeof uploadDurationSec === "number" && (
-                    <span className="no-print whitespace-nowrap font-mono text-[#B5A0A8]">
-                      {uploadDurationSec.toFixed(1)}s
-                    </span>
-                  )}
-                  {activeReport.date_inferred && (
-                    <span className="inline-flex items-center rounded-md border border-[#CA8A04]/45 bg-[#2F2107] px-2 py-0.5 text-[11px] font-medium text-[#FEF08A]">
-                      Inferred Date
-                    </span>
-                  )}
-                </div>
-              </div>
+            <span>#{t}</span>
+            <button
+              type="button"
+              onClick={async () => {
+                const updated = await updateReportTags(
+                  activeReport.report_id,
+                  (activeReport.tags ?? []).filter((x) => x !== t)
+                );
+                onReportUpdated(updated);
+              }}
+              className="ml-1 text-[#6E7F7A] hover:text-[#B94A48]"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!tagInput.trim()) return;
+            const nextTags = [...(activeReport.tags ?? []), tagInput.trim()];
+            const updated = await updateReportTags(activeReport.report_id, nextTags);
+            onReportUpdated(updated);
+            setTagInput("");
+          }}
+          className="inline-flex items-center gap-1.5"
+        >
+          <input
+            type="text"
+            value={tagInput}
+            onChange={(e) => setTagInput(e.target.value)}
+            placeholder="+ Add report tag (e.g. Fasting)"
+            className="rounded-full border border-[#D8D4C5] bg-white px-3 py-1 text-xs"
+          />
+          {tagInput.trim() && (
+            <button
+              type="submit"
+              className="rounded-full bg-[#244B43] px-3 py-1 text-xs font-semibold text-white"
+            >
+              Save
+            </button>
+          )}
+        </form>
+      </div>
 
-              <div className="flex flex-wrap items-start gap-6 sm:divide-x sm:divide-[#2C1B22]">
-                <div
-                  className="animate-enter sm:pr-6"
-                  style={staggerStyle(0)}
-                >
-                  <p className="text-xs text-[#B5A0A8]">Total</p>
-                  <p className="mt-1 font-mono text-2xl font-bold text-[#F8F2F3] tabular-nums">
-                    <AnimatedKpiValue value={activeReport.readings.length} />
-                  </p>
-                </div>
-                <div
-                  className="animate-enter sm:px-6"
-                  style={staggerStyle(1)}
-                >
-                  <p className="text-xs text-[#B5A0A8]">Normal</p>
-                  <p className="mt-1 font-mono text-2xl font-bold text-[#34D399] tabular-nums">
-                    <AnimatedKpiValue value={normalCount} />
-                  </p>
-                </div>
-                <div
-                  className="animate-enter sm:pl-6"
-                  style={staggerStyle(2)}
-                >
-                  <p className="text-xs text-[#B5A0A8]">Attention Needed</p>
-                  <p
-                    className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
-                      activeReport.critical_alerts.length > 0
-                        ? "text-[#FB7185]"
-                        : flaggedCount > 0
-                        ? "text-[#FBBF24]"
-                        : "text-[#F8F2F3]"
-                    }`}
-                  >
-                    <AnimatedKpiValue value={flaggedCount} />
-                  </p>
-                </div>
+      {/* Lifeforce-Inspired 2-Column Layout: Left Summary Sidebar + Right Biomarkers */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <aside className="space-y-4 lg:col-span-3">
+          <div className="med-card-outlined rounded-2xl p-4">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#6E7F7A]">
+              Chart Key
+            </p>
+            <div className="mt-2.5 space-y-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded bg-[#244B43]" />
+                <span>Within Reference Range</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded bg-[#C4842D]" />
+                <span>Borderline (5% Edge)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded bg-[#B94A48]" />
+                <span>Out of Range / Critical</span>
+              </div>
+            </div>
+
+            <div className="mt-5 border-t border-[#E4E0D3] pt-4">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6E7F7A]">
+                Biomarker Summary
+              </p>
+              <p className="mt-1 text-xs text-[#4A5D58]">
+                {summaryBars[0].pct}% of {activeReport.readings.length} markers
+                are within the laboratory&apos;s reference range.
+              </p>
+              <div className="mt-3 space-y-2.5">
+                {summaryBars.map((bar) => (
+                  <div key={bar.label} className="space-y-1 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-[#4A5D58]">{bar.label}</span>
+                      <span className="font-mono font-semibold text-[#1A2E29] tabular-nums">
+                        {bar.pct}%
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#F3F0E5]">
+                      <div
+                        className={`h-full rounded-full ${bar.color}`}
+                        style={{ width: `${bar.pct}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
 
-          {activeReport.critical_alerts.length > 0 && (
-            <div
-              key={`critical-${activeReport.report_id}`}
-              style={staggerStyle(1)}
-              role="alert"
-              aria-live="polite"
-              className="print-break-inside-avoid animate-enter rounded-2xl border border-[#E11D48]/50 bg-[#2E0913] p-4"
-            >
-              <div className="flex items-start gap-3">
-                <AlertTriangle
-                  className="mt-0.5 h-5 w-5 shrink-0 text-[#FB7185]"
-                  aria-hidden="true"
-                />
-                <div>
-                  <h2 className="text-sm font-semibold text-[#FECDD3]">
-                    Critical Biomarker Alert — Prompt Medical Evaluation Advised
-                  </h2>
-                  <ul className="mt-1.5 list-disc space-y-1 pl-4 font-mono text-xs font-medium text-[#FDA4AF] tabular-nums">
-                    {activeReport.critical_alerts.map((alertText, idx) => (
-                      <li key={idx}>{alertText}</li>
-                    ))}
-                  </ul>
+          {(activeReport.clinical_summary ?? []).length > 0 && (
+            <div className="rounded-2xl border border-[#2B3F39]/25 bg-[#DCEDEA] p-4 text-xs text-[#1A2E29]">
+              <p className="font-semibold text-[#244B43]">
+                Cross-Marker Overview
+              </p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[#4A5D58]">
+                {activeReport.clinical_summary!.map((b, i) => (
+                  <li key={i}>{b}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </aside>
+
+        <div className="space-y-5 lg:col-span-9">
+          {/* Filter & View Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+            <div className="relative flex-1 min-w-48">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E7F7A]" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search biomarkers or panels…"
+                className="w-full rounded-full border border-[#D8D4C5] bg-white py-2 pl-9 pr-4 text-xs text-[#1A2E29]"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(["all", "attention", "normal", "unknown"] as StatusFilter[]).map(
+                (f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setStatusFilter(f)}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-medium capitalize ${
+                      statusFilter === f
+                        ? "border-[#244B43] bg-[#244B43] text-white"
+                        : "border-[#D8D4C5] bg-white text-[#4A5D58]"
+                    }`}
+                  >
+                    {f}
+                  </button>
+                )
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  setViewMode((m) =>
+                    m === "cards" ? "table" : m === "table" ? "panel" : "cards"
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#D8D4C5] bg-white px-3 py-1.5 text-xs font-medium text-[#1A2E29]"
+              >
+                {viewMode === "cards" ? (
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                ) : (
+                  <Table2 className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  View:{" "}
+                  {viewMode === "cards"
+                    ? "Cards"
+                    : viewMode === "table"
+                      ? "Table"
+                      : "Panels"}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {viewMode === "cards" ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {sortedReadings.map(({ reading, rowKey }) => {
+                const hasNotes =
+                  FLAGGED_STATUS_SET.has(reading.status) &&
+                  (Boolean(reading.explanation) ||
+                    reading.doctor_questions.length > 0);
+                const isExpanded =
+                  rowKey in expandedKeys
+                    ? Boolean(expandedKeys[rowKey])
+                    : rowKey === defaultExpandedKey;
+                return (
+                  <div
+                    key={rowKey}
+                    className="med-card-outlined rounded-2xl p-4 transition-shadow hover:shadow-md"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-display text-sm font-bold text-[#1A2E29]">
+                          {reading.display_name}
+                        </p>
+                        <p className="text-[11px] text-[#6E7F7A]">
+                          {reading.panel || "Other / Ratios"}
+                          {reading.loinc_code
+                            ? ` · LOINC ${reading.loinc_code}`
+                            : ""}
+                        </p>
+                      </div>
+                      <StatusBadge status={reading.status} />
+                    </div>
+
+                    <div className="mt-3 flex items-baseline justify-between">
+                      <span className="font-mono text-2xl font-bold text-[#244B43] tabular-nums">
+                        {formatNumericValue(reading.value)}{" "}
+                        <span className="text-xs font-normal text-[#4A5D58]">
+                          {reading.unit}
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-1.5 no-print">
+                        <button
+                          type="button"
+                          onClick={() => setProvenanceReading(reading)}
+                          className="rounded-full border border-[#D8D4C5] px-2 py-0.5 text-[11px] text-[#244B43] hover:bg-[#F3F0E5]"
+                        >
+                          Provenance
+                        </button>
+                        {reading.id && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(reading)}
+                            className="rounded-full border border-[#D8D4C5] px-2 py-0.5 text-[11px] text-[#4A5D58] hover:bg-[#F3F0E5]"
+                          >
+                            Verify
+                          </button>
+                        )}
+                        {TREND_SUPPORTED_SET.has(reading.canonical_name) && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenTrend(reading.canonical_name)}
+                            className="rounded-full bg-[#DCEDEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#244B43]"
+                          >
+                            Trend
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <RangeBarVisual reading={reading} />
+
+                    {hasNotes && (
+                      <div className="mt-3 border-t border-[#E4E0D3] pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedKeys((prev) => ({
+                              ...prev,
+                              [rowKey]: !isExpanded,
+                            }))
+                          }
+                          className="flex w-full items-center justify-between text-xs font-semibold text-[#397F79]"
+                        >
+                          <span>Clinical Context & Questions</span>
+                          {isExpanded ? (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        {isExpanded && (
+                          <div className="mt-2 space-y-2 text-xs text-[#4A5D58]">
+                            {reading.explanation && <p>{reading.explanation}</p>}
+                            {reading.doctor_questions.length > 0 && (
+                              <ul className="list-disc space-y-1 pl-4 text-[#1A2E29]">
+                                {reading.doctor_questions.map((q, qi) => (
+                                  <li key={qi}>{q}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : viewMode === "table" ? (
+            <div className="med-card-outlined overflow-hidden rounded-2xl">
+              {renderTable(sortedReadings)}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {panelGroups.map(([panelName, items]) => (
+                <div
+                  key={panelName}
+                  className="med-card-outlined overflow-hidden rounded-2xl"
+                >
+                  <div className="border-b border-[#E4E0D3] bg-[#F3F0E5] px-4 py-2.5 text-xs font-bold text-[#244B43]">
+                    {panelName} ({items.length})
+                  </div>
+                  {renderTable(items)}
                 </div>
+              ))}
+            </div>
+          )}
+
+          {/* Calculated Indices */}
+          {(activeReport.calculated_indices ?? []).length > 0 && (
+            <div className="med-card-outlined rounded-2xl p-5">
+              <h2 className="font-editorial text-lg font-bold text-[#244B43]">
+                Calculated Clinical Indices
+              </h2>
+              <p className="text-xs text-[#6E7F7A]">
+                Derived deterministically with explicit formula provenance; kept
+                distinct from lab-measured results.
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {activeReport.calculated_indices!.map((idxItem) => (
+                  <div
+                    key={idxItem.canonical_name}
+                    className="rounded-xl border border-[#E4E0D3] bg-[#FAF9F4] p-3"
+                  >
+                    <p className="text-xs font-semibold text-[#1A2E29]">
+                      {idxItem.display_name}
+                    </p>
+                    <p className="mt-1 font-mono text-lg font-bold text-[#244B43] tabular-nums">
+                      {idxItem.value} {idxItem.unit}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[#6E7F7A]">
+                      Formula: {idxItem.formula}
+                    </p>
+                  </div>
+                ))}
               </div>
             </div>
           )}
 
-          {activeReport.clinical_summary &&
-            activeReport.clinical_summary.length > 0 && (
-              <section
-                key={`pattern-${activeReport.report_id}`}
-                style={staggerStyle(2)}
-                aria-label="Cross-Marker Pattern Summary"
-                className="print-break-inside-avoid animate-enter rounded-2xl border border-[#3B232D] bg-[#160B10] px-5 py-4"
-              >
-                <h2 className="font-display text-sm font-semibold text-[#FDA4AF]">
-                  Cross-Marker Pattern Summary
-                </h2>
-                <ul className="mt-2 list-disc space-y-1.5 pl-4 text-sm leading-5 text-[#E8DCE0]">
-                  {activeReport.clinical_summary.map((bullet, idx) => (
-                    <li key={idx}>{bullet}</li>
-                  ))}
-                </ul>
-              </section>
-            )}
-
-          <div
-            key={`table-${activeReport.report_id}`}
-            style={staggerStyle(3)}
-            className="animate-enter overflow-hidden rounded-2xl border border-[#2C1B22] bg-[#130A0E] shadow-[0_8px_24px_rgba(0,0,0,0.4)] print:overflow-visible"
-          >
-            <div className="no-print flex flex-col gap-3 border-b border-[#2C1B22] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex flex-wrap items-center gap-2">
-                {(
-                  [
-                    ["all", `All (${sortedReadings.length})`],
-                    ["attention", `Attention Needed (${flaggedCount})`],
-                    ["normal", `Normal (${normalCount})`],
-                    ...(unknownCount > 0
-                      ? ([["unknown", `Unknown (${unknownCount})`]] as const)
-                      : []),
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setStatusFilter(key)}
-                    aria-pressed={effectiveStatusFilter === key}
-                    className={`h-9 rounded-lg px-3 text-xs font-medium transition-all duration-150 ease-out active:scale-[0.98] ${
-                      effectiveStatusFilter === key
-                        ? "border border-[#FB7185]/40 bg-[#C8102E] text-white"
-                        : "border border-[#3B232D] bg-[#1B0F14] text-[#CABAC0] hover:border-[#4F2D3A] hover:text-[#F8F2F3]"
-                    }`}
+          {/* Missing Biomarkers */}
+          {missingData && missingData.missing_count > 0 && (
+            <div className="med-card rounded-2xl p-5 no-print">
+              <h2 className="font-editorial text-lg font-bold text-[#244B43]">
+                Absent From This Report ({missingData.missing_count})
+              </h2>
+              <p className="text-xs text-[#6E7F7A]">
+                Biomarkers present in earlier reports that do not appear here
+                (absence does not imply normal).
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {missingData.missing_biomarkers.map((m) => (
+                  <div
+                    key={m.canonical_name}
+                    className="rounded-xl border border-[#E4E0D3] bg-[#FAF9F4] p-3 text-xs"
                   >
-                    {label}
-                  </button>
+                    <p className="font-semibold text-[#1A2E29]">
+                      {m.display_name}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11px] text-[#4A5D58]">
+                      Last: {m.last_value} {m.unit} ({m.last_report_date})
+                    </p>
+                  </div>
                 ))}
               </div>
+            </div>
+          )}
+        </div>
+      </div>
 
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <div className="relative">
-                  <Search
-                    className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#B5A0A8]"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="biomarker-search-input"
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter biomarker, panel, LOINC..."
-                    aria-label="Filter biomarker table"
-                    className="h-9 w-full rounded-lg border border-[#3B232D] bg-[#1B0F14] pr-3 pl-8 text-xs text-[#F8F2F3] placeholder:text-[#B5A0A8] placeholder:opacity-100 focus:border-[#FB7185] focus:outline-none sm:w-64"
-                  />
-                </div>
+      <p className="text-xs text-[#6E7F7A]">
+        Educational Disclaimer: {activeReport.disclaimer}
+      </p>
 
-                <div
-                  role="group"
-                  aria-label="Biomarker layout mode"
-                  className="inline-flex h-9 items-center rounded-lg border border-[#3B232D] bg-[#0D0609] p-0.5 text-xs"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("severity")}
-                    aria-pressed={viewMode === "severity"}
-                    className={`h-7 rounded-md px-2.5 font-medium transition active:scale-[0.98] ${
-                      viewMode === "severity"
-                        ? "bg-[#241319] text-[#F8F2F3] shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
-                        : "text-[#C7B6BC] hover:text-[#F8F2F3]"
-                    }`}
-                  >
-                    By Severity
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("panel")}
-                    aria-pressed={viewMode === "panel"}
-                    className={`h-7 rounded-md px-2.5 font-medium transition active:scale-[0.98] ${
-                      viewMode === "panel"
-                        ? "bg-[#241319] text-[#F8F2F3] shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
-                        : "text-[#C7B6BC] hover:text-[#F8F2F3]"
-                    }`}
-                  >
-                    Grouped by Organ Panel
-                  </button>
-                </div>
+      {/* Explainable Clinical Data Provenance Modal */}
+      {provenanceReading && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-[#2B3F39]/30 bg-[#F8F7F0] p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-editorial text-xl font-bold text-[#244B43]">
+                  Clinical Data Provenance
+                </h3>
+                <p className="text-xs text-[#4A5D58]">
+                  Auditable deterministic pipeline for {provenanceReading.display_name}
+                </p>
               </div>
+              <StatusBadge status={provenanceReading.status} />
             </div>
 
-            {filteredReadings.length === 0 ? (
-              <div className="p-8 text-center text-sm text-[#C7B6BC]">
-                {searchQuery
-                  ? `No biomarkers match "${searchQuery}".`
-                  : "No biomarkers in this category."}
-              </div>
-            ) : (
-              <div className="overflow-x-auto print:overflow-visible">
-                <table className="min-w-full text-left text-sm [&_tbody:last-child_tr:last-child]:border-b-0">
-                  <thead className="border-b border-[#2C1B22] bg-[#1B0F14] text-xs font-medium uppercase tracking-wider text-[#C7B6BC]">
-                    <tr>
-                      <th scope="col" className="px-4 py-3">
-                        Biomarker
-                      </th>
-                      {showPanelColumn && (
-                        <th scope="col" className="px-4 py-3">
-                          Organ Panel
-                        </th>
-                      )}
-                      <th scope="col" className="px-4 py-3 text-right">
-                        Result
-                      </th>
-                      <th scope="col" className="px-4 py-3 text-right">
-                        Reference Range
-                      </th>
-                      <th scope="col" className="px-4 py-3">
-                        Status
-                      </th>
-                      <th
-                        scope="col"
-                        className="no-print px-4 py-3 text-right"
-                      >
-                        Trend
-                      </th>
-                    </tr>
-                  </thead>
-                  {viewMode === "panel" ? (
-                    panelGroups.map(({ panel, items }, groupIdx) => (
-                      <Fragment key={panel}>
-                        <tbody>
-                          <tr className="border-b border-[#2C1B22] bg-[#180D11]">
-                            <td
-                              colSpan={4}
-                              className="px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#FDA4AF]"
-                            >
-                              {panel} ({items.length})
-                            </td>
-                            <td className="no-print bg-[#180D11]" />
-                          </tr>
-                        </tbody>
-                        <BiomarkerTableRows
-                          readings={items}
-                          showPanelColumn={false}
-                          isLastGroup={groupIdx === panelGroups.length - 1}
-                          isRowExpanded={isRowExpanded}
-                          onToggleRow={handleToggleRow}
-                          onOpenTrend={onOpenTrend}
-                        />
-                      </Fragment>
-                    ))
-                  ) : (
-                    <BiomarkerTableRows
-                      readings={filteredReadings}
-                      showPanelColumn={true}
-                      isLastGroup={true}
-                      isRowExpanded={isRowExpanded}
-                      onToggleRow={handleToggleRow}
-                      onOpenTrend={onOpenTrend}
-                    />
+            <ol className="space-y-2.5 text-xs">
+              <li className="rounded-xl border border-[#E4E0D3] bg-white p-3">
+                <p className="font-semibold text-[#244B43]">1. Document Extraction</p>
+                <p className="mt-0.5 text-[#4A5D58]">
+                  Raw Label: <span className="font-mono">{provenanceReading.raw_name}</span> · Source:{" "}
+                  <span className="font-mono">{activeReport.source_type ?? "digital_pdf"}</span> · Confidence:{" "}
+                  <span className="font-mono">
+                    {Math.round((provenanceReading.extraction_confidence ?? 0.95) * 100)}%
+                  </span>
+                </p>
+              </li>
+              <li className="rounded-xl border border-[#E4E0D3] bg-white p-3">
+                <p className="font-semibold text-[#244B43]">2. Canonical Normalization</p>
+                <p className="mt-0.5 text-[#4A5D58]">
+                  Key: <span className="font-mono">{provenanceReading.canonical_name}</span> · Panel:{" "}
+                  {provenanceReading.panel ?? "Other / Ratios"}
+                  {provenanceReading.loinc_code ? ` · LOINC ${provenanceReading.loinc_code}` : ""}
+                </p>
+              </li>
+              <li className="rounded-xl border border-[#E4E0D3] bg-white p-3">
+                <p className="font-semibold text-[#244B43]">3. Canonical Measurement & Bounds</p>
+                <p className="mt-0.5 font-mono text-[#1A2E29]">
+                  {formatNumericValue(provenanceReading.value)} {provenanceReading.unit} (Ref:{" "}
+                  {formatReferenceRange(
+                    provenanceReading.ref_min,
+                    provenanceReading.ref_max,
+                    provenanceReading.unit
                   )}
-                </table>
-              </div>
-            )}
-          </div>
+                  )
+                </p>
+              </li>
+              <li className="rounded-xl border border-[#2B3F39]/25 bg-[#E2EEE6] p-3">
+                <p className="font-semibold text-[#244B43]">
+                  4. Deterministic Evaluation (Rule {provenanceReading.rule_version ?? "2026.12.0"})
+                </p>
+                <p className="mt-0.5 text-[#1A2E29]">
+                  {provenanceReading.status_reason ||
+                    `Status ${provenanceReading.status} computed strictly in Python Decimal math.`}
+                </p>
+              </li>
+            </ol>
 
-          <div
-            key={`disclaimer-${activeReport.report_id}`}
-            style={staggerStyle(4)}
-            role="note"
-            className="animate-enter rounded-2xl border border-[#2C1B22] bg-[#130A0E] px-4 py-3 text-xs leading-5 text-[#C7B6BC]"
-          >
-            <strong className="font-semibold text-[#F8F2F3]">
-              Educational Disclaimer:
-            </strong>{" "}
-            {activeReport.disclaimer}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setProvenanceReading(null)}
+                className="rounded-full bg-[#244B43] px-5 py-1.5 text-xs font-semibold text-white"
+              >
+                Close
+              </button>
+            </div>
           </div>
-        </>
+        </div>
       )}
-    </section>
+
+      {/* Verify/Edit Modal */}
+      {editingReading && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form
+            onSubmit={submitEdit}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-[#2B3F39]/30 bg-[#F8F7F0] p-6 shadow-xl"
+          >
+            <h3 className="font-editorial text-xl font-bold text-[#244B43]">
+              Verify / Correct {editingReading.display_name}
+            </h3>
+            <p className="text-xs text-[#4A5D58]">
+              Original extracted values are preserved in the audit trail. Status
+              will be recomputed deterministically.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-medium text-[#4A5D58]">
+                Value
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  value={editValue}
+                  onChange={(e) => setEditValue(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#D8D4C5] bg-white px-3 py-1.5 text-sm"
+                />
+              </label>
+              <label className="text-xs font-medium text-[#4A5D58]">
+                Unit
+                <input
+                  type="text"
+                  value={editUnit}
+                  onChange={(e) => setEditUnit(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#D8D4C5] bg-white px-3 py-1.5 text-sm"
+                />
+              </label>
+              <label className="text-xs font-medium text-[#4A5D58]">
+                Ref Min
+                <input
+                  type="number"
+                  step="any"
+                  value={editMin}
+                  onChange={(e) => setEditMin(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#D8D4C5] bg-white px-3 py-1.5 text-sm"
+                />
+              </label>
+              <label className="text-xs font-medium text-[#4A5D58]">
+                Ref Max
+                <input
+                  type="number"
+                  step="any"
+                  value={editMax}
+                  onChange={(e) => setEditMax(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#D8D4C5] bg-white px-3 py-1.5 text-sm"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingReading(null)}
+                className="rounded-full border border-[#D8D4C5] bg-white px-4 py-1.5 text-xs font-medium text-[#4A5D58]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="rounded-full bg-[#244B43] px-5 py-1.5 text-xs font-semibold text-white"
+              >
+                {savingEdit ? "Saving…" : "Save & Re-Evaluate"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
   );
 }

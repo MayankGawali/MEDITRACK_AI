@@ -25,36 +25,23 @@ function resolveChromiumExecutable() {
     return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
   }
 
-  const msPlaywrightDir = path.join(os.homedir(), "Library", "Caches", "ms-playwright");
-  if (fs.existsSync(msPlaywrightDir)) {
-    const entries = fs.readdirSync(msPlaywrightDir).sort().reverse();
-    for (const entry of entries) {
-      if (entry.startsWith("chromium_headless_shell-")) {
-        const candidate = path.join(
-          msPlaywrightDir,
-          entry,
-          "chrome-headless-shell-mac-arm64",
-          "chrome-headless-shell"
-        );
-        if (fs.existsSync(candidate)) return candidate;
-      }
-      if (entry.startsWith("chromium-")) {
-        const candidate = path.join(
-          msPlaywrightDir,
-          entry,
-          "chrome-mac-arm64",
-          "Google Chrome for Testing.app",
-          "Contents",
-          "MacOS",
-          "Google Chrome for Testing"
-        );
-        if (fs.existsSync(candidate)) return candidate;
-      }
+  if (process.platform === "win32") {
+    const winCandidates = [
+      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    ];
+    for (const candidate of winCandidates) {
+      if (fs.existsSync(candidate)) return candidate;
     }
+    return undefined;
   }
 
-  const systemChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-  if (fs.existsSync(systemChrome)) return systemChrome;
+  if (process.platform === "darwin") {
+    const systemChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+    if (fs.existsSync(systemChrome)) return systemChrome;
+  }
+
   return undefined;
 }
 

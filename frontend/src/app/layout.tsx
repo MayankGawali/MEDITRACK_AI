@@ -13,9 +13,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "MediTrack — Clinical Biomarker & Lab Report Tracker",
+  title: "MediTrack AI — Personal Health Intelligence Platform",
   description:
-    "Local single-user lab report breakdown and longitudinal biomarker trend tracker.",
+    "Editorial medical analytics workspace for laboratory report extraction, deterministic clinical range scoring, and longitudinal biomarker tracking.",
 };
 
 export default function RootLayout({
@@ -25,7 +25,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full bg-[#080305] text-[#FAF4F5] font-sans flex flex-col">
+      <body className="min-h-full bg-[#F8F7F0] text-[#1A2E29] font-sans flex flex-col">
         {children}
       </body>
     </html>

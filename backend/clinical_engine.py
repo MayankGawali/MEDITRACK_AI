@@ -5,6 +5,9 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
+RULE_VERSION = "2026.12.0"
+RULE_SOURCE = "MediTrack Deterministic Clinical Registry"
+
 FLAGGED_STATUSES = frozenset({"CRITICAL", "HIGH", "LOW", "BORDERLINE"})
 
 CRITICAL_THRESHOLDS: dict[str, tuple[float | None, float | None]] = {
@@ -42,6 +45,18 @@ DISPLAY_NAMES: dict[str, str] = {
     "alp": "Alkaline Phosphatase (ALP)",
     "albumin": "Serum Albumin",
     "bun": "Blood Urea Nitrogen (BUN)",
+    "non_hdl_cholesterol": "Non-HDL Cholesterol",
+    "egfr": "eGFR",
+    "calcium": "Serum Calcium",
+    "sodium": "Serum Sodium",
+    "chloride": "Serum Chloride",
+    "ferritin": "Serum Ferritin",
+    "crp": "C-Reactive Protein (CRP)",
+    "esr": "ESR",
+    "total_protein": "Total Protein",
+    "globulin": "Serum Globulin",
+    "ggt": "GGT",
+    "bilirubin_direct": "Direct Bilirubin",
     # Calculated Ratios & Hematologic Indices (never map to single analytes)
     "ast_alt_ratio": "AST / ALT (SGOT/SGPT) Ratio",
     "ldl_hdl_ratio": "LDL / HDL Ratio",
@@ -83,6 +98,18 @@ CANONICAL_UNITS: dict[str, str] = {
     "alp": "U/L",
     "albumin": "g/dL",
     "bun": "mg/dL",
+    "non_hdl_cholesterol": "mg/dL",
+    "egfr": "mL/min/1.73m2",
+    "calcium": "mg/dL",
+    "sodium": "mmol/L",
+    "chloride": "mmol/L",
+    "ferritin": "ng/mL",
+    "crp": "mg/L",
+    "esr": "mm/hr",
+    "total_protein": "g/dL",
+    "globulin": "g/dL",
+    "ggt": "U/L",
+    "bilirubin_direct": "mg/dL",
     "ast_alt_ratio": "ratio",
     "ldl_hdl_ratio": "ratio",
     "hdl_ldl_ratio": "ratio",
@@ -126,14 +153,26 @@ PANEL_BY_CANONICAL: dict[str, str] = {
     "alp": "Liver Function (LFT)",
     "bilirubin_total": "Liver Function (LFT)",
     "albumin": "Liver Function (LFT)",
+    "total_protein": "Liver Function (LFT)",
+    "globulin": "Liver Function (LFT)",
+    "ggt": "Liver Function (LFT)",
+    "bilirubin_direct": "Liver Function (LFT)",
     "creatinine": "Kidney Function (KFT)",
+    "egfr": "Kidney Function (KFT)",
     "uric_acid": "Kidney Function (KFT)",
     "potassium": "Kidney Function (KFT)",
+    "sodium": "Kidney Function (KFT)",
+    "chloride": "Kidney Function (KFT)",
+    "calcium": "Kidney Function (KFT)",
     "bun": "Kidney Function (KFT)",
+    "non_hdl_cholesterol": "Lipid Profile",
     "hba1c": "Glycemic & Metabolic",
     "fasting_glucose": "Glycemic & Metabolic",
     "vitamin_d": "Vitamins & Hormones",
     "vitamin_b12": "Vitamins & Hormones",
+    "ferritin": "Complete Blood Count (CBC)",
+    "crp": "Other / Ratios",
+    "esr": "Complete Blood Count (CBC)",
     "ast_alt_ratio": "Other / Ratios",
     "ldl_hdl_ratio": "Other / Ratios",
     "hdl_ldl_ratio": "Other / Ratios",
@@ -178,6 +217,18 @@ LOINC_CODES: dict[str, str] = {
     "bun_creatinine_ratio": "3097-3",
     "tc_hdl_ratio": "9830-1",
     "ldl_hdl_ratio": "11054-4",
+    "non_hdl_cholesterol": "43396-1",
+    "egfr": "33914-3",
+    "calcium": "17861-6",
+    "sodium": "2951-2",
+    "chloride": "2075-0",
+    "ferritin": "2276-4",
+    "crp": "1988-5",
+    "esr": "4537-7",
+    "total_protein": "2885-2",
+    "globulin": "10834-0",
+    "ggt": "2324-2",
+    "bilirubin_direct": "1968-7",
 }
 
 UCUM_UNITS: dict[str, str] = {
@@ -193,6 +244,9 @@ UCUM_UNITS: dict[str, str] = {
     "/uL": "/uL",
     "10^6/uL": "10*6/uL",
     "fL": "fL",
+    "mL/min/1.73m2": "mL/min/{1.73_m2}",
+    "mg/L": "mg/L",
+    "mm/hr": "mm/h",
     "ratio": "{ratio}",
     "index": "{index}",
 }
@@ -446,6 +500,40 @@ ALIAS_TO_CANONICAL: dict[str, str] = {
     "pcv (hematocrit)": "pcv",
     "mcv": "mcv",
     "mean corpuscular volume": "mcv",
+    # Expanded clinical analytes & Indian lab aliases
+    "non-hdl cholesterol": "non_hdl_cholesterol",
+    "non hdl cholesterol": "non_hdl_cholesterol",
+    "non-hdl": "non_hdl_cholesterol",
+    "egfr": "egfr",
+    "estimated gfr": "egfr",
+    "gfr": "egfr",
+    "calcium": "calcium",
+    "serum calcium": "calcium",
+    "s. calcium": "calcium",
+    "sodium": "sodium",
+    "serum sodium": "sodium",
+    "na+": "sodium",
+    "chloride": "chloride",
+    "serum chloride": "chloride",
+    "cl-": "chloride",
+    "ferritin": "ferritin",
+    "serum ferritin": "ferritin",
+    "crp": "crp",
+    "c-reactive protein": "crp",
+    "c reactive protein": "crp",
+    "hs-crp": "crp",
+    "esr": "esr",
+    "erythrocyte sedimentation rate": "esr",
+    "total protein": "total_protein",
+    "serum protein": "total_protein",
+    "globulin": "globulin",
+    "serum globulin": "globulin",
+    "ggt": "ggt",
+    "gamma gt": "ggt",
+    "gamma-glutamyl transferase": "ggt",
+    "direct bilirubin": "bilirubin_direct",
+    "bilirubin direct": "bilirubin_direct",
+    "conjugated bilirubin": "bilirubin_direct",
 }
 
 _CHOLESTEROL_FACTORS: dict[str, float] = {
@@ -511,6 +599,51 @@ UNIT_FACTORS: dict[str, dict[str, float]] = {
     "alt": _ENZYME_FACTORS,
     "ast": _ENZYME_FACTORS,
     "alp": _ENZYME_FACTORS,
+    "ggt": _ENZYME_FACTORS,
+    "non_hdl_cholesterol": _CHOLESTEROL_FACTORS,
+    "calcium": {
+        "mg/dl": 1.0,
+        "mmol/l": 4.008,
+    },
+    "sodium": {
+        "mmol/l": 1.0,
+        "meq/l": 1.0,
+    },
+    "chloride": {
+        "mmol/l": 1.0,
+        "meq/l": 1.0,
+    },
+    "ferritin": {
+        "ng/ml": 1.0,
+        "ug/l": 1.0,
+    },
+    "crp": {
+        "mg/l": 1.0,
+        "mg/dl": 10.0,
+    },
+    "esr": {
+        "mm/hr": 1.0,
+        "mm/1st hr": 1.0,
+        "mm/h": 1.0,
+    },
+    "total_protein": {
+        "g/dl": 1.0,
+        "gm/dl": 1.0,
+        "g/l": 0.1,
+    },
+    "globulin": {
+        "g/dl": 1.0,
+        "gm/dl": 1.0,
+        "g/l": 0.1,
+    },
+    "bilirubin_direct": {
+        "mg/dl": 1.0,
+        "umol/l": 0.05848,
+    },
+    "egfr": {
+        "ml/min/1.73m2": 1.0,
+        "ml/min": 1.0,
+    },
     "hba1c": {
         "%": 1.0,
         "percent": 1.0,
@@ -957,3 +1090,136 @@ def get_display_name(canonical_name: str) -> str:
 def get_canonical_unit(canonical_name: str) -> str:
     """Return canonical unit string if known, else empty string."""
     return CANONICAL_UNITS.get(canonical_name, "")
+
+
+BIOMARKER_DESCRIPTIONS: dict[str, dict[str, str]] = {
+    "hemoglobin": {
+        "description": "Oxygen-carrying protein inside red blood cells.",
+        "specimen": "Whole blood (EDTA)",
+        "limitations": "Hydration status, altitude, and lab analyzer calibration can shift measurements.",
+    },
+    "hba1c": {
+        "description": "Glycated hemoglobin reflecting average blood glucose over ~2–3 months.",
+        "specimen": "Whole blood (EDTA)",
+        "limitations": "Altered red blood cell lifespan or hemoglobinopathies can affect accuracy.",
+    },
+    "fasting_glucose": {
+        "description": "Blood glucose measured after an overnight fast.",
+        "specimen": "Fluoride plasma / serum",
+        "limitations": "Requires strict 8–12 hour fasting; acute stress or illness may elevate readings.",
+    },
+    "total_cholesterol": {
+        "description": "Combined circulating cholesterol across HDL, LDL, and VLDL lipoproteins.",
+        "specimen": "Serum",
+        "limitations": "Does not distinguish protective HDL from atherogenic LDL on its own.",
+    },
+    "ldl": {
+        "description": "Low-density lipoprotein cholesterol, often calculated or directly measured.",
+        "specimen": "Serum",
+        "limitations": "Friedewald-calculated LDL is less reliable when triglycerides exceed 400 mg/dL.",
+    },
+    "hdl": {
+        "description": "High-density lipoprotein cholesterol involved in reverse cholesterol transport.",
+        "specimen": "Serum",
+        "limitations": "Should be interpreted alongside triglycerides, LDL, and overall metabolic context.",
+    },
+    "triglycerides": {
+        "description": "Circulating blood fats used for energy storage and transport.",
+        "specimen": "Serum",
+        "limitations": "Sensitive to recent meals and alcohol intake if not strictly fasting.",
+    },
+    "tsh": {
+        "description": "Pituitary hormone regulating thyroid gland hormone production.",
+        "specimen": "Serum",
+        "limitations": "Diurnal variation and biotin supplements can interfere with immunoassays.",
+    },
+    "alt": {
+        "description": "Alanine aminotransferase (SGPT), an enzyme predominantly found in liver cells.",
+        "specimen": "Serum",
+        "limitations": "Reference intervals vary across laboratories and assay temperatures.",
+    },
+    "ast": {
+        "description": "Aspartate aminotransferase (SGOT), an enzyme found in liver, heart, and skeletal muscle.",
+        "specimen": "Serum",
+        "limitations": "Strenuous exercise or muscle injury can elevate AST independently of the liver.",
+    },
+    "creatinine": {
+        "description": "Muscle metabolism byproduct cleared primarily by the kidneys.",
+        "specimen": "Serum",
+        "limitations": "Affected by muscle mass, hydration, and high-protein intake.",
+    },
+    "vitamin_d": {
+        "description": "25-hydroxyvitamin D, the primary circulating marker of vitamin D status.",
+        "specimen": "Serum",
+        "limitations": "Assay methods (LC-MS/MS vs immunoassay) and seasonal sunlight cause variation.",
+    },
+    "vitamin_b12": {
+        "description": "Essential water-soluble vitamin supporting nerve function and red blood cell formation.",
+        "specimen": "Serum",
+        "limitations": "Serum B12 may not always reflect cellular B12 activity without clinical correlation.",
+    },
+}
+
+
+def get_biomarker_metadata(canonical_name: str) -> dict[str, object]:
+    """Return structured registry metadata for a canonical biomarker."""
+    aliases = sorted(
+        alias for alias, target in ALIAS_TO_CANONICAL.items() if target == canonical_name
+    )
+    info = BIOMARKER_DESCRIPTIONS.get(canonical_name, {})
+    return {
+        "canonical_name": canonical_name,
+        "display_name": get_display_name(canonical_name),
+        "canonical_unit": get_canonical_unit(canonical_name),
+        "panel": get_biomarker_panel(canonical_name),
+        "loinc_code": get_loinc_code(canonical_name),
+        "ucum_unit": get_ucum_unit(get_canonical_unit(canonical_name)),
+        "aliases": aliases,
+        "description": info.get(
+            "description",
+            "Laboratory biomarker normalized by the MediTrack deterministic clinical registry.",
+        ),
+        "specimen": info.get("specimen", "Serum / Whole blood"),
+        "limitations": info.get(
+            "limitations",
+            "Interpret alongside laboratory-specific reference intervals and clinician review.",
+        ),
+        "rule_version": RULE_VERSION,
+        "rule_source": RULE_SOURCE,
+    }
+
+
+def explain_status_reason(
+    canonical_name: str,
+    value: float,
+    unit: str,
+    ref_min: float | None,
+    ref_max: float | None,
+    status: str,
+) -> str:
+    """Return a deterministic audit explanation of why a clinical status was assigned."""
+    if status == "CRITICAL" and canonical_name in CRITICAL_THRESHOLDS:
+        crit_low, crit_high = CRITICAL_THRESHOLDS[canonical_name]
+        if crit_low is not None and value < crit_low:
+            return f"Value {value:g} {unit} is below critical panic threshold (< {crit_low:g} {unit})."
+        if crit_high is not None and value > crit_high:
+            return f"Value {value:g} {unit} exceeds critical panic threshold (> {crit_high:g} {unit})."
+    if status == "UNKNOWN":
+        if ref_min is None and ref_max is None:
+            return "No numeric reference bounds were reported, or unit conversion was unsupported."
+        if ref_min is not None and ref_max is not None and ref_min > ref_max:
+            return f"Reported reference bounds are inverted ({ref_min:g} > {ref_max:g})."
+        return "Unit conversion to canonical clinical unit could not be validated."
+    if status == "LOW" and ref_min is not None:
+        return f"Value {value:g} {unit} is below the lower reference bound ({ref_min:g} {unit})."
+    if status == "HIGH" and ref_max is not None:
+        return f"Value {value:g} {unit} exceeds the upper reference bound ({ref_max:g} {unit})."
+    if status == "BORDERLINE" and ref_min is not None and ref_max is not None:
+        margin = round(0.05 * (ref_max - ref_min), 4)
+        return (
+            f"Value {value:g} {unit} lies within the 5% edge zone (±{margin:g} {unit}) "
+            f"of [{ref_min:g}, {ref_max:g}] {unit}."
+        )
+    if status == "NORMAL":
+        return f"Value {value:g} {unit} falls safely within the reported reference interval."
+    return f"Evaluated deterministically under rule version {RULE_VERSION}."
