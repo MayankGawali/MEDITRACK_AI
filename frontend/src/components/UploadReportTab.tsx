@@ -291,20 +291,20 @@ export function UploadReportTab({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-[#6E7F7A]">
-            Educational use only — never a medical diagnosis.
-          </p>
+        <div className="flex flex-col items-center justify-center gap-2.5 pt-2 text-center">
           <button
             type="submit"
             disabled={!selectedFile || !consent || isUploading}
-            className="inline-flex items-center gap-2 rounded-full bg-[#244B43] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1A3832] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex items-center gap-2 rounded-full bg-[#244B43] px-7 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1A3832] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <span>
               {isUploading ? "Analyzing Report…" : "Analyze Lab Report"}
             </span>
             <ArrowRight className="h-4 w-4" />
           </button>
+          <p className="text-xs text-[#6E7F7A]">
+            Educational use only — never a medical diagnosis.
+          </p>
         </div>
       </form>
     </div>

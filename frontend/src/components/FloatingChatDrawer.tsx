@@ -115,20 +115,22 @@ export function FloatingChatDrawer() {
 
   return (
     <>
-      {/* Floating Bottom-Right Launcher Button */}
+      {/* Floating Bottom-Right Circle Launcher (Expands on Hover) */}
       <button
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Open MediTrack AI chatbot"
         aria-expanded={open}
-        className={`no-print fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 rounded-full border border-[#2B3F39]/30 bg-[#244B43] px-4 py-3 text-xs font-semibold text-[#F8F7F0] shadow-xl transition-all duration-200 hover:bg-[#1A3832] hover:shadow-2xl ${
+        className={`group no-print fixed bottom-5 right-5 z-40 inline-flex h-12 items-center justify-center rounded-full border border-[#2B3F39]/30 bg-[#244B43] px-3 text-xs font-semibold text-[#F8F7F0] shadow-xl transition-all duration-300 hover:bg-[#1A3832] hover:px-4 hover:shadow-2xl focus-visible:px-4 ${
           open ? "pointer-events-none scale-95 opacity-0" : "scale-100 opacity-100"
         }`}
       >
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#397F79] text-white">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#397F79] text-white">
           <MessageSquare className="h-3.5 w-3.5" />
         </span>
-        <span>Ask MediTrack AI</span>
+        <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-300 group-hover:ml-2.5 group-hover:max-w-[140px] group-hover:opacity-100 group-focus-visible:ml-2.5 group-focus-visible:max-w-[140px] group-focus-visible:opacity-100">
+          Ask MediTrack AI
+        </span>
       </button>
 
       {/* Backdrop */}

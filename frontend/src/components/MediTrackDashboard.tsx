@@ -450,7 +450,7 @@ export function MediTrackDashboard() {
           </nav>
         )}
 
-        <main className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-8 print:overflow-visible">
+        <main className="flex-1 overflow-y-auto overscroll-contain p-5 pb-24 sm:p-8 sm:pb-24 print:overflow-visible print:pb-0">
           <div className="mx-auto w-full max-w-6xl">
           {isPublicHost && !publicNoticeDismissed && (
             <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#C4842D]/40 bg-[#E9DFC9] px-4 py-3 text-xs text-[#1A2E29]">
