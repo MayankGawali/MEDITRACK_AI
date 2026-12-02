@@ -136,6 +136,8 @@ export function MediTrackDashboard() {
   const [isBreakdownLoading, setIsBreakdownLoading] = useState(false);
   const [isDeletingReport, setIsDeletingReport] = useState(false);
   const [breakdownError, setBreakdownError] = useState<string | null>(null);
+  const [uploadingInBackground, setUploadingInBackground] = useState(false);
+  const [uploadingRemainingCount, setUploadingRemainingCount] = useState(0);
   const [justUploadedReportId, setJustUploadedReportId] = useState<
     number | null
   >(null);
@@ -237,7 +239,11 @@ export function MediTrackDashboard() {
     }
   }
 
-  function handleUploadSuccess(report: ReportDetail, durationSec?: number) {
+  function handleUploadSuccess(
+    report: ReportDetail,
+    durationSec?: number,
+    shouldNavigate = true
+  ) {
     setActiveReport(report);
     setJustUploadedReportId(report.report_id);
     if (typeof durationSec === "number") {
@@ -246,8 +252,23 @@ export function MediTrackDashboard() {
         [report.report_id]: durationSec,
       }));
     }
+    setReports((prev) => {
+      const summary: ReportSummary = {
+        report_id: report.report_id,
+        lab_name: report.lab_name,
+        report_date: report.report_date,
+        flagged_count: report.readings.filter((r) =>
+          ["CRITICAL", "HIGH", "LOW", "BORDERLINE"].includes(r.status)
+        ).length,
+        critical_count: report.readings.filter((r) => r.status === "CRITICAL").length,
+      };
+      const filtered = prev.filter((item) => item.report_id !== report.report_id);
+      return [summary, ...filtered];
+    });
     setTrendRefreshVersion((v) => v + 1);
-    setActiveTab("breakdown");
+    if (shouldNavigate && activeTab === "upload") {
+      setActiveTab("breakdown");
+    }
     void fetchReports().then(setReports).catch(() => {});
   }
 
@@ -475,18 +496,25 @@ export function MediTrackDashboard() {
             />
           )}
 
-          {activeTab === "upload" && (
+          {/* Keep UploadReportTab mounted across tab switches so queued & in-progress uploads never reset */}
+          <div className={activeTab === "upload" ? "block" : "hidden"}>
             <UploadReportTab
               onUploadSuccess={handleUploadSuccess}
+              onAnalyzingChange={(analyzing, remaining) => {
+                setUploadingInBackground(analyzing);
+                setUploadingRemainingCount(remaining ?? 0);
+              }}
               onOpenReport={(id) => void handleSelectReport(id)}
             />
-          )}
+          </div>
 
           {activeTab === "breakdown" && (
             <ReportBreakdownTab
               reports={reports}
               activeReport={activeReport}
               isLoading={isBreakdownLoading}
+              isUploadingInBackground={uploadingInBackground}
+              uploadingCount={uploadingRemainingCount}
               isDeleting={isDeletingReport}
               errorMessage={breakdownError}
               justUploadedReportId={justUploadedReportId}

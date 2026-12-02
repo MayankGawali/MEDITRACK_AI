@@ -68,6 +68,8 @@ interface ReportBreakdownTabProps {
   reports: ReportSummary[];
   activeReport: ReportDetail | null;
   isLoading: boolean;
+  isUploadingInBackground?: boolean;
+  uploadingCount?: number;
   isDeleting: boolean;
   errorMessage: string | null;
   justUploadedReportId: number | null;
@@ -133,6 +135,8 @@ export function ReportBreakdownTab({
   reports,
   activeReport,
   isLoading,
+  isUploadingInBackground = false,
+  uploadingCount = 0,
   isDeleting,
   errorMessage,
   justUploadedReportId,
@@ -309,6 +313,27 @@ export function ReportBreakdownTab({
   }
 
   if (!activeReport || reports.length === 0) {
+    if (isUploadingInBackground) {
+      return (
+        <div className="med-card rounded-2xl p-10 text-center">
+          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-[#244B43] border-t-transparent" />
+          <h2 className="mt-4 font-editorial text-xl font-bold text-[#244B43]">
+            Analyzing {uploadingCount > 0 ? uploadingCount : "your"} uploaded report{uploadingCount === 1 ? "" : "s"}…
+          </h2>
+          <p className="mt-1 text-sm text-[#4A5D58]">
+            Extraction and deterministic clinical scoring are running in the background. Results will appear here automatically as each report completes.
+          </p>
+          <button
+            type="button"
+            onClick={onNavigateToUpload}
+            className="mt-5 inline-flex items-center gap-2 rounded-full border border-[#2B3F39]/30 bg-white px-5 py-2.5 text-xs font-semibold text-[#244B43] hover:bg-[#F3F0E5]"
+          >
+            <span>View Upload Queue</span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="med-card rounded-2xl p-10 text-center">
         <FileText className="mx-auto h-8 w-8 text-[#6E7F7A]" />

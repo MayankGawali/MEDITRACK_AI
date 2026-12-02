@@ -38,8 +38,12 @@ interface QueuedFileItem {
 }
 
 interface UploadReportTabProps {
-  onUploadSuccess: (report: ReportDetail, durationSec?: number) => void;
-  onAnalyzingChange?: (analyzing: boolean) => void;
+  onUploadSuccess: (
+    report: ReportDetail,
+    durationSec?: number,
+    shouldNavigate?: boolean
+  ) => void;
+  onAnalyzingChange?: (analyzing: boolean, pendingCount?: number) => void;
   onOpenReport?: (reportId: number) => void;
 }
 
@@ -181,28 +185,24 @@ export function UploadReportTab({
     }
 
     setIsUploading(true);
-    onAnalyzingChange?.(true);
-    let lastSucceeded: ReportDetail | null = null;
+    onAnalyzingChange?.(true, validTargets.length);
 
     try {
-      for (const item of validTargets) {
+      for (let idx = 0; idx < validTargets.length; idx++) {
+        const item = validTargets[idx];
+        const tStart = performance.now();
         const res = await processSingleItem(item);
-        if (res) lastSucceeded = res;
-      }
-
-      if (lastSucceeded) {
-        // Automatically open Breakdown when uploading a single file cleanly; keep batch review visible for multi-file batches
-        if (validTargets.length === 1 && queue.length === 1) {
-          setQueue([]);
-          onUploadSuccess(lastSucceeded);
-        } else {
-          // Refresh parent state without leaving the batch review table
-          onUploadSuccess(lastSucceeded);
+        const durationSec = Number(((performance.now() - tStart) / 1000).toFixed(1));
+        onAnalyzingChange?.(true, validTargets.length - (idx + 1));
+        if (res) {
+          // Immediately surface each completed report to Report Analysis & Overview
+          // Navigate automatically only when analyzing a single file
+          onUploadSuccess(res, durationSec, validTargets.length === 1);
         }
       }
     } finally {
       setIsUploading(false);
-      onAnalyzingChange?.(false);
+      onAnalyzingChange?.(false, 0);
     }
   }
 

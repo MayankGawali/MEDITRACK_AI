@@ -99,7 +99,7 @@ def call_apinex_structured_with_fallback(
         "Content-Type": "application/json",
     }
 
-    with httpx.Client(timeout=PROVIDER_TIMEOUT_SECONDS) as client:
+    with httpx.Client(timeout=min(PROVIDER_TIMEOUT_SECONDS, 25.0)) as client:
         for model_id in candidates:
             providers_tried.append(f"apinex:{model_id}")
             payload: dict[str, Any] = {
