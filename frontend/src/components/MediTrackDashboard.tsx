@@ -273,14 +273,14 @@ export function MediTrackDashboard() {
   );
 
   return (
-    <div className="flex min-h-screen bg-[#F8F7F0] text-[#1A2E29]">
-      {/* Soft Medical Cream Grouped Sidebar */}
+    <div className="flex h-screen overflow-hidden bg-[#F8F7F0] text-[#1A2E29] print:h-auto print:overflow-visible">
+      {/* Soft Medical Cream Grouped Sidebar (Fixed Full-Height Independent Scroll) */}
       <aside
-        className={`no-print hidden shrink-0 flex-col border-r border-[#D8D4C5] bg-[#F3F0E5] transition-all md:flex ${
+        className={`no-print hidden h-full shrink-0 flex-col overflow-hidden border-r border-[#D8D4C5] bg-[#F3F0E5] transition-all md:flex ${
           sidebarCollapsed ? "w-16" : "w-64"
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-[#D8D4C5] px-4">
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#D8D4C5] px-4">
           {!sidebarCollapsed && (
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#2B3F39]/25 bg-[#244B43] text-white">
@@ -310,7 +310,7 @@ export function MediTrackDashboard() {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-3 overflow-y-auto p-3">
+        <nav className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3">
           {NAV_GROUPS.map((group) => {
             const isGroupCollapsed = Boolean(collapsedGroups[group.title]);
             return (
@@ -361,16 +361,16 @@ export function MediTrackDashboard() {
         </nav>
 
         {!sidebarCollapsed && (
-          <div className="border-t border-[#D8D4C5] p-4 text-[11px] text-[#6E7F7A]">
+          <div className="shrink-0 border-t border-[#D8D4C5] p-4 text-[11px] text-[#6E7F7A]">
             Local-first · Zero LLM math · Ctrl+K
           </div>
         )}
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden print:h-auto print:overflow-visible">
         {/* Desktop Top Utility Bar */}
-        <header className="no-print hidden h-16 items-center justify-between border-b border-[#D8D4C5] bg-[#F8F7F0] px-8 md:flex">
+        <header className="no-print hidden h-16 shrink-0 items-center justify-between border-b border-[#D8D4C5] bg-[#F8F7F0] px-8 md:flex">
           <button
             type="button"
             onClick={() => setCmdOpen(true)}
@@ -450,7 +450,8 @@ export function MediTrackDashboard() {
           </nav>
         )}
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-5 sm:p-8">
+        <main className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-8 print:overflow-visible">
+          <div className="mx-auto w-full max-w-6xl">
           {isPublicHost && !publicNoticeDismissed && (
             <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#C4842D]/40 bg-[#E9DFC9] px-4 py-3 text-xs text-[#1A2E29]">
               <p>
@@ -561,6 +562,7 @@ export function MediTrackDashboard() {
               }}
             />
           )}
+          </div>
         </main>
       </div>
 
