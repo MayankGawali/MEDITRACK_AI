@@ -173,9 +173,15 @@ export function BloodSceneCanvas({
       return;
     }
 
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.28;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x12090d);
-    scene.fog = new THREE.FogExp2(0x12090d, 0.042);
+    const baseBg = new THREE.Color(0x2c111b);
+    scene.background = baseBg.clone();
+    const sceneFog = new THREE.FogExp2(0x2c111b, 0.022);
+    scene.fog = sceneFog;
 
     const initW = container.clientWidth || 960;
     const initH = container.clientHeight || 540;
@@ -188,25 +194,28 @@ export function BloodSceneCanvas({
     controls.minDistance = 2.6;
     controls.maxDistance = 22.0;
 
-    // LightingSystem
-    const hemiLight = new THREE.HemisphereLight(0xfef4eb, 0x2e1018, 1.05);
-    const keyLight = new THREE.DirectionalLight(0xfff1e6, 1.65);
+    // Photorealistic Biological LightingSystem
+    const hemiLight = new THREE.HemisphereLight(0xfff6ed, 0x6b2232, 1.55);
+    const keyLight = new THREE.DirectionalLight(0xfff5eb, 2.2);
     keyLight.position.set(5, 7, 8);
-    const rimLight = new THREE.DirectionalLight(0x7cc4b8, 0.7);
+    const rimLight = new THREE.DirectionalLight(0x9ee0d5, 1.15);
     rimLight.position.set(-7, -4, -6);
-    const warmPoint = new THREE.PointLight(0xff8e72, 1.1, 24);
-    warmPoint.position.set(0, 1.5, 4);
-    scene.add(hemiLight, keyLight, rimLight, warmPoint);
+    const warmPoint = new THREE.PointLight(0xff7f66, 1.8, 28);
+    warmPoint.position.set(2, 1.8, 4.5);
+    const fillPoint = new THREE.PointLight(0xffbe94, 1.15, 26);
+    fillPoint.position.set(-4.5, -1.6, 3.5);
+    scene.add(hemiLight, keyLight, rimLight, warmPoint, fillPoint);
 
     // BloodFlowEnvironment & PlasmaLayer
     const vesselGroup = new THREE.Group();
-    const vesselGeom = new THREE.CylinderGeometry(4.2, 4.2, 22, 36, 1, true);
+    const vesselGeom = new THREE.CylinderGeometry(4.2, 4.2, 22, 40, 1, true);
     vesselGeom.rotateZ(Math.PI / 2);
     const vesselMat = new THREE.MeshPhysicalMaterial({
-      color: 0xd8b47c,
+      color: 0xf0b59c,
       transparent: true,
-      opacity: 0.08,
-      roughness: 0.3,
+      opacity: 0.13,
+      roughness: 0.25,
+      clearcoat: 0.2,
       side: THREE.BackSide,
       depthWrite: false,
     });
@@ -214,12 +223,12 @@ export function BloodSceneCanvas({
     vesselMesh.userData = { layerKey: "plasma" as BloodLayerKey };
     vesselGroup.add(vesselMesh);
 
-    const ringGeom = new THREE.TorusGeometry(4.18, 0.03, 10, 48);
+    const ringGeom = new THREE.TorusGeometry(4.18, 0.02, 10, 56);
     ringGeom.rotateY(Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x6ea89f,
+      color: 0xf2c6b4,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.11,
     });
     const ringOffsets = [-8, -4, 0, 4, 8];
     for (const rx of ringOffsets) {
@@ -229,14 +238,17 @@ export function BloodSceneCanvas({
     }
     scene.add(vesselGroup);
 
-    // Shared geometries & materials
-    const rbcGeom = buildBiconcaveRbcGeometry(26, 14, 0.54);
+    // Shared geometries & materials (white base when using instanceColor to prevent double-darkening)
+    const rbcGeom = buildBiconcaveRbcGeometry(28, 16, 0.54);
     const rbcMat = new THREE.MeshPhysicalMaterial({
-      color: 0xc81e3a,
-      roughness: 0.34,
-      metalness: 0.04,
-      clearcoat: 0.38,
-      clearcoatRoughness: 0.28,
+      color: 0xffffff,
+      roughness: 0.26,
+      metalness: 0.03,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.18,
+      sheen: 0.45,
+      sheenRoughness: 0.4,
+      sheenColor: new THREE.Color(0xff99a8),
     });
 
     const reticGeom = buildReticulocyteGeometry();
@@ -542,7 +554,8 @@ export function BloodSceneCanvas({
             tempColor.copy(deoxyRed).lerp(oxyRed, oxMix);
             mesh.setColorAt(i, tempColor);
           } else {
-            tempColor.setHex(0xc81e3a);
+            // Natural oxygenated crimson variation per erythrocyte
+            tempColor.setHSL(0.97 + p.variant * 0.018, 0.84, 0.40 + p.variant * 0.08);
             mesh.setColorAt(i, tempColor);
           }
         }
@@ -569,11 +582,18 @@ export function BloodSceneCanvas({
       const speedMul = pausedRef.current || reducedMotionRef.current ? 0 : S.animationSpeed * S.motionIntensity;
       elapsed += dt * speedMul;
 
-      // Update lighting & atmosphere
-      hemiLight.intensity = 1.05 * S.lightingIntensity;
-      keyLight.intensity = 1.65 * S.lightingIntensity;
-      const bgVal = 0.07 * S.backgroundIntensity;
-      (scene.background as THREE.Color).setRGB(bgVal * 1.1, bgVal * 0.55, bgVal * 0.7);
+      // Update lighting & warm arterial plasma atmosphere
+      hemiLight.intensity = 1.55 * S.lightingIntensity;
+      keyLight.intensity = 2.2 * S.lightingIntensity;
+      rimLight.intensity = 1.15 * S.lightingIntensity;
+      warmPoint.intensity = 1.8 * S.lightingIntensity;
+      fillPoint.intensity = 1.15 * S.lightingIntensity;
+      const bgScale = Math.max(0.4, S.backgroundIntensity);
+      const bgR = Math.min(0.45, 0.18 * bgScale);
+      const bgG = Math.min(0.24, 0.068 * bgScale);
+      const bgB = Math.min(0.30, 0.105 * bgScale);
+      (scene.background as THREE.Color).setRGB(bgR, bgG, bgB);
+      sceneFog.color.setRGB(bgR, bgG, bgB);
       vesselGroup.visible = L.plasma;
 
       controls.rotateSpeed = 0.75 * S.cameraSensitivity;

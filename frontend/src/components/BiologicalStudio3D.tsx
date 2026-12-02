@@ -245,7 +245,8 @@ export function BiologicalStudio3D({
             { key: "animationSpeed", label: "Flow Speed", min: 0.2, max: 2.0, step: 0.1 },
             { key: "particleDensity", label: "Molecular Density", min: 0.3, max: 1.5, step: 0.1 },
             { key: "scale", label: "Cell Scale", min: 0.7, max: 1.3, step: 0.05 },
-            { key: "lightingIntensity", label: "Lighting", min: 0.5, max: 1.6, step: 0.1 },
+            { key: "lightingIntensity", label: "Lighting & Specular", min: 0.5, max: 1.8, step: 0.1 },
+            { key: "backgroundIntensity", label: "Background Brightness", min: 0.4, max: 1.6, step: 0.1 },
             { key: "cameraSensitivity", label: "Camera Sensitivity", min: 0.4, max: 1.8, step: 0.1 },
           ] as const
         ).map((ctrl) => (
