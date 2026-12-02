@@ -369,151 +369,260 @@ export function ReportBreakdownTab({
   ];
 
   const renderTable = (items: typeof sortedReadings) => (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-left text-sm">
-        <thead>
-          <tr className="border-b border-[#E4E0D3] bg-[#F3F0E5] text-xs font-semibold uppercase tracking-wider text-[#4A5D58]">
-            <th className="px-4 py-3">Biomarker</th>
-            <th className="px-4 py-3">Measured</th>
-            <th className="px-4 py-3">Reference Interval</th>
-            <th className="px-4 py-3">Status</th>
-            <th className="px-4 py-3 text-right no-print">Actions</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-[#E4E0D3] bg-white">
-          {items.map(({ reading, rowKey }) => {
-            const hasNotes =
-              FLAGGED_STATUS_SET.has(reading.status) &&
-              (Boolean(reading.explanation) ||
-                reading.doctor_questions.length > 0);
-            const isExpanded =
-              rowKey in expandedKeys
-                ? Boolean(expandedKeys[rowKey])
-                : rowKey === defaultExpandedKey;
-            return (
-              <Fragment key={rowKey}>
-                <tr className="transition-colors hover:bg-[#FAF9F4]">
-                  <td className="px-4 py-3 align-top">
-                    <div className="flex items-start gap-2">
-                      {hasNotes ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedKeys((prev) => ({
-                              ...prev,
-                              [rowKey]: !isExpanded,
-                            }))
-                          }
-                          className="mt-0.5 text-[#6E7F7A] hover:text-[#1A2E29] no-print"
-                          aria-label={`Toggle details for ${reading.display_name}`}
-                        >
-                          {isExpanded ? (
-                            <ChevronDown className="h-4 w-4" />
-                          ) : (
-                            <ChevronRight className="h-4 w-4" />
-                          )}
-                        </button>
-                      ) : (
-                        <span className="w-4 shrink-0" />
-                      )}
-                      <div>
-                        <p className="font-semibold text-[#1A2E29]">
-                          {reading.display_name}
-                        </p>
-                        <p className="text-xs text-[#6E7F7A]">
-                          Raw: {reading.raw_name}
-                          {reading.loinc_code
-                            ? ` · LOINC ${reading.loinc_code}`
-                            : ""}
-                          {typeof reading.extraction_confidence === "number"
-                            ? ` · Conf ${Math.round(
-                                reading.extraction_confidence * 100
-                              )}%`
-                            : ""}
-                        </p>
-                        {reading.is_user_corrected && (
-                          <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#E2EEE6] px-2 py-0.5 text-[10px] font-medium text-[#244B43]">
-                            <CheckCircle2 className="h-3 w-3" />
-                            User Verified
-                          </span>
+    <div className="w-full">
+      {/* Desktop & Tablet: 100% container-fit table with zero horizontal clipping */}
+      <div className="hidden md:block">
+        <table className="w-full table-fixed border-collapse text-left text-sm">
+          <thead>
+            <tr className="border-b border-[#E4E0D3] bg-[#F3F0E5] text-[11px] font-semibold uppercase tracking-wider text-[#4A5D58]">
+              <th className="w-[31%] px-3 py-3">Biomarker</th>
+              <th className="w-[14%] px-2.5 py-3">Measured</th>
+              <th className="w-[17%] px-2.5 py-3">Reference Interval</th>
+              <th className="w-[13%] px-2.5 py-3">Status</th>
+              <th className="w-[25%] px-3 py-3 text-right no-print">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#E4E0D3] bg-white">
+            {items.map(({ reading, rowKey }) => {
+              const hasNotes =
+                FLAGGED_STATUS_SET.has(reading.status) &&
+                (Boolean(reading.explanation) ||
+                  reading.doctor_questions.length > 0);
+              const isExpanded =
+                rowKey in expandedKeys
+                  ? Boolean(expandedKeys[rowKey])
+                  : rowKey === defaultExpandedKey;
+              return (
+                <Fragment key={rowKey}>
+                  <tr className="transition-colors hover:bg-[#FAF9F4]">
+                    <td className="px-3 py-3 align-top">
+                      <div className="flex items-start gap-1.5 min-w-0">
+                        {hasNotes ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedKeys((prev) => ({
+                                ...prev,
+                                [rowKey]: !isExpanded,
+                              }))
+                            }
+                            className="mt-0.5 shrink-0 text-[#6E7F7A] hover:text-[#1A2E29] no-print"
+                            aria-label={`Toggle details for ${reading.display_name}`}
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="h-4 w-4" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4" />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="w-4 shrink-0" />
                         )}
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 align-top font-mono font-semibold text-[#1A2E29] tabular-nums">
-                    {formatNumericValue(reading.value)} {reading.unit}
-                  </td>
-                  <td className="px-4 py-3 align-top font-mono text-xs text-[#4A5D58] tabular-nums">
-                    {formatReferenceRange(
-                      reading.ref_min,
-                      reading.ref_max,
-                      reading.unit
-                    )}
-                  </td>
-                  <td className="px-4 py-3 align-top">
-                    <StatusBadge status={reading.status} />
-                  </td>
-                  <td className="px-4 py-3 align-top text-right no-print">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setProvenanceReading(reading)}
-                        className="rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[11px] font-medium text-[#244B43] hover:bg-[#F3F0E5]"
-                      >
-                        Provenance
-                      </button>
-                      {reading.id && (
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(reading)}
-                          className="inline-flex items-center gap-1 rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[11px] font-medium text-[#4A5D58] hover:bg-[#F3F0E5]"
-                        >
-                          <Edit3 className="h-3 w-3" />
-                          <span>Verify</span>
-                        </button>
-                      )}
-                      {TREND_SUPPORTED_SET.has(reading.canonical_name) && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenTrend(reading.canonical_name)}
-                          className="rounded-full border border-[#397F79]/30 bg-[#DCEDEA] px-2.5 py-1 text-[11px] font-semibold text-[#244B43]"
-                        >
-                          Trend
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-                {hasNotes && isExpanded && (
-                  <tr className="bg-[#FAF9F4] print-atomic">
-                    <td colSpan={5} className="px-10 py-3">
-                      <div className="rounded-xl border border-[#E4E0D3] bg-white p-3.5 text-xs text-[#4A5D58]">
-                        {reading.explanation && (
-                          <p className="leading-relaxed text-[#1A2E29]">
-                            {reading.explanation}
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#1A2E29] break-words">
+                            {reading.display_name}
                           </p>
+                          <p className="text-xs text-[#6E7F7A] break-words">
+                            Raw: {reading.raw_name}
+                            {reading.loinc_code
+                              ? ` · LOINC ${reading.loinc_code}`
+                              : ""}
+                            {typeof reading.extraction_confidence === "number"
+                              ? ` · Conf ${Math.round(
+                                  reading.extraction_confidence * 100
+                                )}%`
+                              : ""}
+                          </p>
+                          {reading.is_user_corrected && (
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#E2EEE6] px-2 py-0.5 text-[10px] font-medium text-[#244B43]">
+                              <CheckCircle2 className="h-3 w-3" />
+                              User Verified
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-2.5 py-3 align-top font-mono text-xs sm:text-sm font-semibold text-[#1A2E29] tabular-nums break-words">
+                      {formatNumericValue(reading.value)} {reading.unit}
+                    </td>
+                    <td className="px-2.5 py-3 align-top font-mono text-xs text-[#4A5D58] tabular-nums break-words">
+                      {formatReferenceRange(
+                        reading.ref_min,
+                        reading.ref_max,
+                        reading.unit
+                      )}
+                    </td>
+                    <td className="px-2.5 py-3 align-top">
+                      <StatusBadge status={reading.status} />
+                    </td>
+                    <td className="px-3 py-3 align-top text-right no-print">
+                      <div className="flex flex-wrap items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setProvenanceReading(reading)}
+                          className="rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[11px] font-medium text-[#244B43] hover:bg-[#F3F0E5]"
+                        >
+                          Provenance
+                        </button>
+                        {reading.id && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(reading)}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[11px] font-medium text-[#4A5D58] hover:bg-[#F3F0E5]"
+                          >
+                            <Edit3 className="h-3 w-3" />
+                            <span>Verify</span>
+                          </button>
                         )}
-                        {reading.doctor_questions.length > 0 && (
-                          <div className="mt-2 border-t border-[#E4E0D3] pt-2">
-                            <p className="font-semibold text-[#244B43]">
-                              Questions for your doctor:
-                            </p>
-                            <ul className="mt-1 list-disc space-y-1 pl-4">
-                              {reading.doctor_questions.map((q, qi) => (
-                                <li key={qi}>{q}</li>
-                              ))}
-                            </ul>
-                          </div>
+                        {TREND_SUPPORTED_SET.has(reading.canonical_name) && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenTrend(reading.canonical_name)}
+                            className="rounded-full border border-[#397F79]/30 bg-[#DCEDEA] px-2.5 py-1 text-[11px] font-semibold text-[#244B43]"
+                          >
+                            Trend
+                          </button>
                         )}
                       </div>
                     </td>
                   </tr>
+                  {hasNotes && isExpanded && (
+                    <tr className="bg-[#FAF9F4] print-atomic">
+                      <td colSpan={5} className="px-4 py-3">
+                        <div className="rounded-xl border border-[#E4E0D3] bg-white p-3.5 text-xs text-[#4A5D58]">
+                          {reading.explanation && (
+                            <p className="leading-relaxed text-[#1A2E29]">
+                              {reading.explanation}
+                            </p>
+                          )}
+                          {reading.doctor_questions.length > 0 && (
+                            <div className="mt-2 border-t border-[#E4E0D3] pt-2">
+                              <p className="font-semibold text-[#244B43]">
+                                Questions for your doctor:
+                              </p>
+                              <ul className="mt-1 list-disc space-y-1 pl-4">
+                                {reading.doctor_questions.map((q, qi) => (
+                                  <li key={qi}>{q}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Mobile: Stacked cards so nothing clips horizontally */}
+      <div className="divide-y divide-[#E4E0D3] bg-white md:hidden">
+        {items.map(({ reading, rowKey }) => {
+          const hasNotes =
+            FLAGGED_STATUS_SET.has(reading.status) &&
+            (Boolean(reading.explanation) ||
+              reading.doctor_questions.length > 0);
+          const isExpanded =
+            rowKey in expandedKeys
+              ? Boolean(expandedKeys[rowKey])
+              : rowKey === defaultExpandedKey;
+          return (
+            <div key={rowKey} className="space-y-2.5 p-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm text-[#1A2E29]">
+                    {reading.display_name}
+                  </p>
+                  <p className="text-[11px] text-[#6E7F7A]">
+                    Raw: {reading.raw_name}
+                    {reading.loinc_code ? ` · LOINC ${reading.loinc_code}` : ""}
+                  </p>
+                </div>
+                <StatusBadge status={reading.status} />
+              </div>
+              <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                <span className="font-mono font-semibold text-[#1A2E29]">
+                  {formatNumericValue(reading.value)} {reading.unit}
+                </span>
+                <span className="font-mono text-[#4A5D58]">
+                  Ref:{" "}
+                  {formatReferenceRange(
+                    reading.ref_min,
+                    reading.ref_max,
+                    reading.unit
+                  )}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 no-print">
+                {hasNotes && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedKeys((prev) => ({
+                        ...prev,
+                        [rowKey]: !isExpanded,
+                      }))
+                    }
+                    className="rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[11px] font-medium text-[#244B43]"
+                  >
+                    {isExpanded ? "Hide Notes" : "View Notes"}
+                  </button>
                 )}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+                <button
+                  type="button"
+                  onClick={() => setProvenanceReading(reading)}
+                  className="rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[11px] font-medium text-[#244B43]"
+                >
+                  Provenance
+                </button>
+                {reading.id && (
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(reading)}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[11px] font-medium text-[#4A5D58]"
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    <span>Verify</span>
+                  </button>
+                )}
+                {TREND_SUPPORTED_SET.has(reading.canonical_name) && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenTrend(reading.canonical_name)}
+                    className="rounded-full border border-[#397F79]/30 bg-[#DCEDEA] px-2.5 py-1 text-[11px] font-semibold text-[#244B43]"
+                  >
+                    Trend
+                  </button>
+                )}
+              </div>
+              {hasNotes && isExpanded && (
+                <div className="rounded-xl border border-[#E4E0D3] bg-[#FAF9F4] p-3 text-xs text-[#4A5D58]">
+                  {reading.explanation && (
+                    <p className="leading-relaxed text-[#1A2E29]">
+                      {reading.explanation}
+                    </p>
+                  )}
+                  {reading.doctor_questions.length > 0 && (
+                    <div className="mt-2 border-t border-[#E4E0D3] pt-2">
+                      <p className="font-semibold text-[#244B43]">
+                        Questions for your doctor:
+                      </p>
+                      <ul className="mt-1 list-disc space-y-1 pl-4">
+                        {reading.doctor_questions.map((q, qi) => (
+                          <li key={qi}>{q}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 
