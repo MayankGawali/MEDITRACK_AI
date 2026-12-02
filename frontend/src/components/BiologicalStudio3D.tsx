@@ -32,18 +32,31 @@ import {
   LAYER_GROUPS,
   VISUALIZATION_MODES,
   computeReportSimulationProfile,
+  getComponentDisplayHex,
   type BloodLayerKey,
   type CameraPresetId,
   type LayerSelectionMap,
-  type QualityPresetId,
   type StudioVisualSettings,
   type VisualizationModeId,
 } from "./bio3d/bloodKnowledge";
-import { BloodSceneCanvas } from "./bio3d/BloodSceneCanvas";
+import { BloodSceneCanvas, type SceneViewAction } from "./bio3d/BloodSceneCanvas";
+import { Adjust3DViewPanel } from "./bio3d/Adjust3DViewPanel";
 import { YourBloodProfilePanel } from "./bio3d/YourBloodProfilePanel";
 import { StatusBadge, formatNumericValue, formatReferenceRange } from "./ui/DesignSystem";
 
 const SAVED_VIEW_STORAGE_KEY = "meditrack_3d_custom_view_v1";
+const CUSTOM_PRESET_STORAGE_KEY = "meditrack_3d_custom_preset_v1";
+
+function loadSavedCustomPreset(): StudioVisualSettings | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_PRESET_STORAGE_KEY);
+    if (!raw) return null;
+    return { ...DEFAULT_VISUAL_SETTINGS, ...(JSON.parse(raw) as Partial<StudioVisualSettings>) };
+  } catch {
+    return null;
+  }
+}
 
 export function BiologicalStudio3D({
   activeReport,
@@ -75,8 +88,37 @@ export function BiologicalStudio3D({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [passportItems, setPassportItems] = useState<PassportSummaryItem[]>([]);
+  const [viewAction, setViewAction] = useState<SceneViewAction | null>(null);
+  const [customPresetSaved, setCustomPresetSaved] = useState<StudioVisualSettings | null>(() =>
+    loadSavedCustomPreset()
+  );
 
   const viewportStageRef = useRef<HTMLDivElement | null>(null);
+  const settingsSnapshotRef = useRef<StudioVisualSettings>(settings);
+  const viewActionCounterRef = useRef(0);
+
+  function triggerViewAction(type: SceneViewAction["type"]) {
+    viewActionCounterRef.current += 1;
+    setViewAction({ type, nonce: viewActionCounterRef.current });
+  }
+
+  function openAdjustPanel() {
+    if (!showSettings) {
+      settingsSnapshotRef.current = settings;
+      setShowSettings(true);
+    } else {
+      setShowSettings(false);
+    }
+  }
+
+  function handleSaveCustomPreset(next: StudioVisualSettings) {
+    setCustomPresetSaved(next);
+    try {
+      window.localStorage.setItem(CUSTOM_PRESET_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
 
   useEffect(() => {
     fetchPassportList().then(setPassportItems).catch(() => {});
@@ -203,120 +245,30 @@ export function BiologicalStudio3D({
   const settingsDrawerContent = (
     <aside
       role="dialog"
-      aria-label="Visual Simulation Settings"
+      aria-label="Adjust 3D View"
       className={`${
-        isFullscreen ? "absolute inset-y-0 right-0 z-40" : "fixed inset-y-0 right-0 z-50"
-      } flex w-80 max-w-[90vw] flex-col border-l border-[#D8D4C5] bg-[#F8F7F0]/95 shadow-2xl backdrop-blur-md`}
+        isFullscreen
+          ? "absolute inset-y-0 right-0 z-40"
+          : "fixed inset-x-0 bottom-0 top-auto z-50 h-[78vh] rounded-t-2xl sm:inset-x-auto sm:inset-y-0 sm:right-0 sm:h-full sm:rounded-none"
+      } flex w-full flex-col border-l border-[#D8D4C5] bg-[#F8F7F0]/95 shadow-2xl backdrop-blur-md sm:w-[390px] sm:max-w-[92vw]`}
     >
-      <div className="flex items-center justify-between border-b border-[#D8D4C5] bg-[#F3F0E5] px-5 py-4">
-        <div>
-          <h3 className="font-editorial text-base font-bold text-[#244B43]">
-            Visual Simulation Settings
-          </h3>
-          <p className="text-[11px] text-[#4A5D58]">
-            Live 3D appearance controls — never alters clinical math
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowSettings(false)}
-          aria-label="Close visual settings"
-          className="rounded-lg p-1.5 text-[#4A5D58] hover:bg-white/70 hover:text-[#244B43]"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-
-      <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold text-[#244B43]">Scene Parameters</span>
-          <button
-            type="button"
-            onClick={() => setSettings({ ...DEFAULT_VISUAL_SETTINGS })}
-            className="text-[11px] font-semibold text-[#397F79] hover:underline"
-          >
-            Reset Defaults
-          </button>
-        </div>
-
-        {(
-          [
-            { key: "cellDensity", label: "Cell Density", min: 0.4, max: 1.4, step: 0.1 },
-            { key: "animationSpeed", label: "Flow Speed", min: 0.2, max: 2.0, step: 0.1 },
-            { key: "particleDensity", label: "Molecular Density", min: 0.3, max: 1.5, step: 0.1 },
-            { key: "scale", label: "Cell Scale", min: 0.7, max: 1.3, step: 0.05 },
-            { key: "lightingIntensity", label: "Lighting & Specular", min: 0.5, max: 1.8, step: 0.1 },
-            { key: "backgroundIntensity", label: "Background Brightness", min: 0.4, max: 1.6, step: 0.1 },
-            { key: "cameraSensitivity", label: "Camera Sensitivity", min: 0.4, max: 1.8, step: 0.1 },
-          ] as const
-        ).map((ctrl) => (
-          <label key={ctrl.key} className="block rounded-xl border border-[#E4E0D3] bg-white p-3">
-            <div className="flex justify-between font-medium text-[#1A2E29]">
-              <span>{ctrl.label}</span>
-              <span className="font-mono font-semibold text-[#244B43]">
-                {settings[ctrl.key]}x
-              </span>
-            </div>
-            <input
-              type="range"
-              min={ctrl.min}
-              max={ctrl.max}
-              step={ctrl.step}
-              value={settings[ctrl.key]}
-              onChange={(e) =>
-                setSettings((prev) => ({
-                  ...prev,
-                  [ctrl.key]: Number(e.target.value),
-                }))
-              }
-              className="mt-2 w-full accent-[#244B43]"
-            />
-          </label>
-        ))}
-
-        <div className="space-y-3 rounded-xl border border-[#E4E0D3] bg-white p-3">
-          <label className="block font-medium text-[#1A2E29]">
-            Quality Preset
-            <select
-              value={settings.quality}
-              onChange={(e) =>
-                setSettings((prev) => ({
-                  ...prev,
-                  quality: e.target.value as QualityPresetId,
-                }))
-              }
-              className="mt-1.5 w-full rounded-lg border border-[#D8D4C5] bg-[#FAF9F4] px-2.5 py-1.5 text-xs text-[#1A2E29]"
-            >
-              <option value="auto">Automatic</option>
-              <option value="low">Low</option>
-              <option value="balanced">Balanced</option>
-              <option value="high">High</option>
-            </select>
-          </label>
-
-          <label className="flex cursor-pointer items-center gap-2 text-[#1A2E29]">
-            <input
-              type="checkbox"
-              checked={settings.showLabels}
-              onChange={(e) =>
-                setSettings((prev) => ({ ...prev, showLabels: e.target.checked }))
-              }
-              className="accent-[#244B43]"
-            />
-            <span>Show Floating Legend Chips</span>
-          </label>
-        </div>
-
-        {activeReport && (
-          <button
-            type="button"
-            onClick={syncSimulationToReport}
-            className="w-full rounded-xl border border-[#2B3F39]/25 bg-[#E2EEE6] px-3 py-2.5 text-xs font-semibold text-[#244B43] hover:bg-[#D2E5D9]"
-          >
-            Re-Sync Appearance to Active Report
-          </button>
-        )}
-      </div>
+      <Adjust3DViewPanel
+        settings={settings}
+        onChange={setSettings}
+        onResetAll={() => setSettings({ ...DEFAULT_VISUAL_SETTINGS })}
+        onCancel={() => {
+          setSettings(settingsSnapshotRef.current);
+          setShowSettings(false);
+        }}
+        onApplyClose={() => setShowSettings(false)}
+        paused={paused}
+        onTogglePause={() => setPaused((p) => !p)}
+        onResetCamera={() => setCameraResetNonce((n) => n + 1)}
+        onViewAction={triggerViewAction}
+        hasSelectedComponent={Boolean(selectedLayer)}
+        customPresetSaved={customPresetSaved}
+        onSaveCustomPreset={handleSaveCustomPreset}
+      />
     </aside>
   );
 
@@ -365,7 +317,7 @@ export function BiologicalStudio3D({
 
           <button
             type="button"
-            onClick={() => setShowSettings((s) => !s)}
+            onClick={openAdjustPanel}
             aria-expanded={showSettings}
             className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
               showSettings
@@ -374,7 +326,7 @@ export function BiologicalStudio3D({
             }`}
           >
             <Sliders className="h-3.5 w-3.5" />
-            <span>Visual Settings</span>
+            <span>Adjust 3D View</span>
           </button>
 
           <button
@@ -437,6 +389,7 @@ export function BiologicalStudio3D({
               cameraResetNonce={cameraResetNonce}
               selectedLayer={selectedLayer}
               onSelectComponent={(key) => setSelectedLayer(key)}
+              viewAction={viewAction}
             />
 
             {/* Floating Camera & View Controls (Top-Right inside Canvas) */}
@@ -506,7 +459,7 @@ export function BiologicalStudio3D({
 
                 <button
                   type="button"
-                  onClick={() => setShowSettings((s) => !s)}
+                  onClick={openAdjustPanel}
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ${
                     showSettings
                       ? "bg-[#E2EEE6] text-[#244B43]"
@@ -514,7 +467,7 @@ export function BiologicalStudio3D({
                   }`}
                 >
                   <Sliders className="h-3 w-3" />
-                  <span>Settings</span>
+                  <span>Adjust 3D View</span>
                 </button>
 
                 <button
@@ -828,7 +781,7 @@ export function BiologicalStudio3D({
                               <span
                                 className="h-2.5 w-2.5 shrink-0 rounded-full"
                                 style={{
-                                  backgroundColor: item.color,
+                                  backgroundColor: getComponentDisplayHex(item.key, settings),
                                   opacity: active ? 1 : 0.35,
                                 }}
                               />

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { BIOLOGICAL_COLOUR_REGISTRY } from "./bloodKnowledge";
 
 export type WbcSubtype =
   | "neutrophil"
@@ -167,32 +168,33 @@ export function createWbcSharedAssets(): WbcSharedAssets {
   };
 }
 
-const MEMBRANE_COLORS: Record<WbcSubtype, number> = {
-  neutrophil: 0xdceee8,
-  lymphocyte: 0xd6e4f2,
-  monocyte: 0xdde6ea,
-  eosinophil: 0xf4e3d7,
-  basophil: 0xe6e0f0,
+const MEMBRANE_COLORS: Record<WbcSubtype, string> = {
+  neutrophil: BIOLOGICAL_COLOUR_REGISTRY.neutrophil.membraneHex ?? BIOLOGICAL_COLOUR_REGISTRY.neutrophil.baseHex,
+  lymphocyte: BIOLOGICAL_COLOUR_REGISTRY.lymphocyte.membraneHex ?? BIOLOGICAL_COLOUR_REGISTRY.lymphocyte.baseHex,
+  monocyte: BIOLOGICAL_COLOUR_REGISTRY.monocyte.membraneHex ?? BIOLOGICAL_COLOUR_REGISTRY.monocyte.baseHex,
+  eosinophil: BIOLOGICAL_COLOUR_REGISTRY.eosinophil.membraneHex ?? BIOLOGICAL_COLOUR_REGISTRY.eosinophil.baseHex,
+  basophil: BIOLOGICAL_COLOUR_REGISTRY.basophil.membraneHex ?? BIOLOGICAL_COLOUR_REGISTRY.basophil.baseHex,
 };
 
-const NUCLEUS_COLORS: Record<WbcSubtype, number> = {
-  neutrophil: 0x3b6e6c,
-  lymphocyte: 0x2f537a,
-  monocyte: 0x475e70,
-  eosinophil: 0x7a4868,
-  basophil: 0x45356b,
+const NUCLEUS_COLORS: Record<WbcSubtype, string> = {
+  neutrophil: BIOLOGICAL_COLOUR_REGISTRY.neutrophil.materialHex,
+  lymphocyte: BIOLOGICAL_COLOUR_REGISTRY.lymphocyte.materialHex,
+  monocyte: BIOLOGICAL_COLOUR_REGISTRY.monocyte.materialHex,
+  eosinophil: BIOLOGICAL_COLOUR_REGISTRY.eosinophil.materialHex,
+  basophil: BIOLOGICAL_COLOUR_REGISTRY.basophil.materialHex,
 };
 
-const GRANULE_COLORS: Record<WbcSubtype, number> = {
-  neutrophil: 0x99b8b4,
-  lymphocyte: 0x8bb0d1,
-  monocyte: 0x9ab0bd,
-  eosinophil: 0xd96b27, // distinctive orange-red granules
-  basophil: 0x2b1e54, // distinctive dark purple-indigo granules
+const GRANULE_COLORS: Record<WbcSubtype, string> = {
+  neutrophil: BIOLOGICAL_COLOUR_REGISTRY.neutrophil.granuleHex ?? BIOLOGICAL_COLOUR_REGISTRY.neutrophil.highlightHex,
+  lymphocyte: BIOLOGICAL_COLOUR_REGISTRY.lymphocyte.granuleHex ?? BIOLOGICAL_COLOUR_REGISTRY.lymphocyte.highlightHex,
+  monocyte: BIOLOGICAL_COLOUR_REGISTRY.monocyte.granuleHex ?? BIOLOGICAL_COLOUR_REGISTRY.monocyte.highlightHex,
+  eosinophil: BIOLOGICAL_COLOUR_REGISTRY.eosinophil.granuleHex ?? BIOLOGICAL_COLOUR_REGISTRY.eosinophil.highlightHex,
+  basophil: BIOLOGICAL_COLOUR_REGISTRY.basophil.granuleHex ?? BIOLOGICAL_COLOUR_REGISTRY.basophil.highlightHex,
 };
 
 /**
  * Build a morphologically distinct 3D leukocyte assembly for each of the 5 WBC subtypes.
+ * All materials derive strictly from BIOLOGICAL_COLOUR_REGISTRY for exact legend correspondence.
  */
 export function buildWbcSubtypeGroup(
   subtype: WbcSubtype,
@@ -203,23 +205,24 @@ export function buildWbcSubtypeGroup(
   group.userData = { layerKey: subtype, instanceIndex: indexTag };
 
   const membraneMat = new THREE.MeshPhysicalMaterial({
-    color: MEMBRANE_COLORS[subtype],
+    color: new THREE.Color(MEMBRANE_COLORS[subtype]),
     transparent: true,
-    opacity: 0.42,
-    roughness: 0.25,
+    opacity: 0.34,
+    roughness: 0.22,
     metalness: 0.02,
-    transmission: 0.15,
+    clearcoat: 0.28,
+    clearcoatRoughness: 0.3,
     depthWrite: false,
   });
   const nucleusMat = new THREE.MeshStandardMaterial({
-    color: NUCLEUS_COLORS[subtype],
-    roughness: 0.45,
-    metalness: 0.05,
+    color: new THREE.Color(NUCLEUS_COLORS[subtype]),
+    roughness: 0.42,
+    metalness: 0.04,
   });
   const granuleMat = new THREE.MeshStandardMaterial({
-    color: GRANULE_COLORS[subtype],
-    roughness: 0.35,
-    metalness: 0.05,
+    color: new THREE.Color(GRANULE_COLORS[subtype]),
+    roughness: 0.32,
+    metalness: 0.04,
   });
   shared.materials.push(membraneMat, nucleusMat, granuleMat);
 

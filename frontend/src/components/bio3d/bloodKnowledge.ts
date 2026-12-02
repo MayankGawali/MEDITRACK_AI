@@ -454,33 +454,552 @@ export const VISUALIZATION_MODES: Record<VisualizationModeId, VisualizationModeS
   },
 };
 
+export interface BiologicalColourEntry {
+  id: BloodLayerKey;
+  name: string;
+  baseHex: string;
+  materialHex: string;
+  legendHex: string;
+  uiHex: string;
+  highlightHex: string;
+  outlineHex: string;
+  membraneHex?: string;
+  granuleHex?: string;
+}
+
+/**
+ * Single source of truth for every biological component colour across Three.js
+ * materials, Multi-Layer Component Controls, and legends.
+ */
+export const BIOLOGICAL_COLOUR_REGISTRY: Record<BloodLayerKey, BiologicalColourEntry> = {
+  rbc: {
+    id: "rbc",
+    name: "Red Blood Cells",
+    baseHex: "#C81E3A",
+    materialHex: "#C81E3A",
+    legendHex: "#C81E3A",
+    uiHex: "#C81E3A",
+    highlightHex: "#E84862",
+    outlineHex: "#F26D83",
+  },
+  reticulocyte: {
+    id: "reticulocyte",
+    name: "Reticulocytes",
+    baseHex: "#D69BB8",
+    materialHex: "#C97EA3",
+    legendHex: "#D69BB8",
+    uiHex: "#D69BB8",
+    highlightHex: "#E9BED3",
+    outlineHex: "#F0CDE0",
+  },
+  neutrophil: {
+    id: "neutrophil",
+    name: "Neutrophils",
+    baseHex: "#397F79",
+    materialHex: "#397F79",
+    legendHex: "#397F79",
+    uiHex: "#397F79",
+    highlightHex: "#5CA8A1",
+    outlineHex: "#7BC2BB",
+    membraneHex: "#A8D6D1",
+    granuleHex: "#4E9A93",
+  },
+  lymphocyte: {
+    id: "lymphocyte",
+    name: "Lymphocytes",
+    baseHex: "#3D6A99",
+    materialHex: "#3D6A99",
+    legendHex: "#3D6A99",
+    uiHex: "#3D6A99",
+    highlightHex: "#5C8EC2",
+    outlineHex: "#7CA9D9",
+    membraneHex: "#A7C4E2",
+    granuleHex: "#5B84B0",
+  },
+  monocyte: {
+    id: "monocyte",
+    name: "Monocytes",
+    baseHex: "#5E7B8C",
+    materialHex: "#5E7B8C",
+    legendHex: "#5E7B8C",
+    uiHex: "#5E7B8C",
+    highlightHex: "#7E9CAE",
+    outlineHex: "#9BB5C4",
+    membraneHex: "#B5C9D4",
+    granuleHex: "#7692A3",
+  },
+  eosinophil: {
+    id: "eosinophil",
+    name: "Eosinophils",
+    baseHex: "#E8A67D",
+    materialHex: "#D9824C",
+    legendHex: "#E8A67D",
+    uiHex: "#E8A67D",
+    highlightHex: "#F4C2A1",
+    outlineHex: "#F8D3BA",
+    membraneHex: "#F3CEB6",
+    granuleHex: "#E07A3D",
+  },
+  basophil: {
+    id: "basophil",
+    name: "Basophils",
+    baseHex: "#A394C4",
+    materialHex: "#7B6AA8",
+    legendHex: "#A394C4",
+    uiHex: "#A394C4",
+    highlightHex: "#BFB2DA",
+    outlineHex: "#D4CAE8",
+    membraneHex: "#CEC5E3",
+    granuleHex: "#62508F",
+  },
+  platelet: {
+    id: "platelet",
+    name: "Platelets",
+    baseHex: "#D4A34E",
+    materialHex: "#D4A34E",
+    legendHex: "#D4A34E",
+    uiHex: "#D4A34E",
+    highlightHex: "#E8BF74",
+    outlineHex: "#F2D296",
+  },
+  plasma: {
+    id: "plasma",
+    name: "Blood Plasma",
+    baseHex: "#C8A96B",
+    materialHex: "#C8A96B",
+    legendHex: "#C8A96B",
+    uiHex: "#C8A96B",
+    highlightHex: "#DEC48E",
+    outlineHex: "#EBD7AD",
+  },
+  plasma_proteins: {
+    id: "plasma_proteins",
+    name: "Plasma Proteins",
+    baseHex: "#6BA39D",
+    materialHex: "#6BA39D",
+    legendHex: "#6BA39D",
+    uiHex: "#6BA39D",
+    highlightHex: "#8EC2BC",
+    outlineHex: "#ABD6D1",
+  },
+  electrolytes: {
+    id: "electrolytes",
+    name: "Electrolytes",
+    baseHex: "#5E86A4",
+    materialHex: "#5E86A4",
+    legendHex: "#5E86A4",
+    uiHex: "#5E86A4",
+    highlightHex: "#7FA6C4",
+    outlineHex: "#9EC0DB",
+  },
+  nutrients: {
+    id: "nutrients",
+    name: "Nutrients & Solutes",
+    baseHex: "#8FA876",
+    materialHex: "#8FA876",
+    legendHex: "#8FA876",
+    uiHex: "#8FA876",
+    highlightHex: "#ACC493",
+    outlineHex: "#C4D9AE",
+  },
+  antibodies: {
+    id: "antibodies",
+    name: "Antibodies & Ig",
+    baseHex: "#7E6BA8",
+    materialHex: "#7E6BA8",
+    legendHex: "#7E6BA8",
+    uiHex: "#7E6BA8",
+    highlightHex: "#9D8BC7",
+    outlineHex: "#B8A9DC",
+  },
+  lipoproteins: {
+    id: "lipoproteins",
+    name: "Lipoproteins (LDL/HDL)",
+    baseHex: "#D99B38",
+    materialHex: "#D99B38",
+    legendHex: "#D99B38",
+    uiHex: "#D99B38",
+    highlightHex: "#EDB65C",
+    outlineHex: "#F5CA82",
+  },
+  oxygen_transport: {
+    id: "oxygen_transport",
+    name: "O2 / CO2 Transport",
+    baseHex: "#E05263",
+    materialHex: "#E05263",
+    legendHex: "#E05263",
+    uiHex: "#E05263",
+    highlightHex: "#F27987",
+    outlineHex: "#F89BA6",
+  },
+  clotting: {
+    id: "clotting",
+    name: "Clot & Fibrin Mesh",
+    baseHex: "#C98B42",
+    materialHex: "#C98B42",
+    legendHex: "#C98B42",
+    uiHex: "#C98B42",
+    highlightHex: "#E0A663",
+    outlineHex: "#EFC088",
+  },
+};
+
+export type ToneMappingMode = "aces" | "reinhard" | "neutral" | "linear";
+export type BackgroundThemeMode = "natural" | "dark" | "light" | "clinical" | "custom";
+export type RenderResolutionMode = "low" | "medium" | "high" | "ultra";
+export type ViewPresetId =
+  | "natural_microscopic"
+  | "clinical_clarity"
+  | "soft_scientific"
+  | "high_detail"
+  | "cinematic_biological"
+  | "neutral_lighting"
+  | "dark_laboratory"
+  | "bright_laboratory"
+  | "custom";
+
 export interface StudioVisualSettings {
-  cellDensity: number; // 0.4 .. 1.4
-  animationSpeed: number; // 0.2 .. 2.0
-  particleDensity: number; // 0.3 .. 1.5
-  scale: number; // 0.7 .. 1.3
-  lightingIntensity: number; // 0.5 .. 1.6
-  backgroundIntensity: number; // 0.4 .. 1.4
-  depthOfField: boolean;
+  // Active preset
+  presetId: ViewPresetId;
+
+  // 1. Basic Adjustments
+  brightness: number; // -100 .. 100
+  exposure: number; // -2.0 .. 2.0
+  contrast: number; // -100 .. 100
+  saturation: number; // -100 .. 100
+  vibrance: number; // -100 .. 100
+  gamma: number; // 0.6 .. 1.8
+
+  // 2. Colour & Tone
+  hueShift: number; // -180 .. 180
+  temperature: number; // -100 .. 100
+  tint: number; // -100 .. 100
+  colourBalance: number; // -100 .. 100
+  toneMappingMode: ToneMappingMode;
+  whiteBalance: number; // -100 .. 100
+  preserveComponentColours: boolean; // Component Colour Lock
+
+  // 3. Highlights & Shadows
+  highlights: number; // -100 .. 100
+  shadows: number; // -100 .. 100
+  whites: number; // -100 .. 100
+  blacks: number; // -100 .. 100
+  blackPoint: number; // 0 .. 40
+  whitePoint: number; // 60 .. 100
+  shadowLift: number; // 0 .. 100
+  highlightRecovery: number; // 0 .. 100
+
+  // 4. Lighting & Ambience
+  ambientLight: number; // 0 .. 200 (%)
+  directionalLight: number; // 0 .. 250 (%)
+  lightingDirection: number; // 0 .. 360 (deg)
+  specularReflection: number; // 0 .. 100 (%)
+  rimLighting: number; // 0 .. 150 (%)
+  shadowIntensity: number; // 0 .. 100 (%)
+  shadowSoftness: number; // 0 .. 100 (%)
+
+  // 5. Detail & Sharpness
+  sharpness: number; // 0 .. 100
+  clarity: number; // -50 .. 100
+  edgeDefinition: number; // 0 .. 100
+  depthBlur: number; // 0 .. 100
+  bloomGlow: number; // 0 .. 100
+  chromaticAberration: number; // 0 .. 100
+
+  // 6. Background & Environment
+  backgroundTheme: BackgroundThemeMode;
+  customBackgroundHex: string;
+  backgroundBrightness: number; // 0 .. 100
+  fogDepth: number; // 0 .. 100
+  vignette: number; // 0 .. 100
+  vesselOpacity: number; // 0 .. 100
+  plasmaTint: number; // 0 .. 100
+
+  // 7. Rendering Quality & Simulation
+  antiAliasing: boolean;
+  renderResolution: RenderResolutionMode;
+  fpsLimit: 30 | 60 | 120;
+  cellDensity: number; // 0.3 .. 2.0
+  animationSpeed: number; // 0.1 .. 2.5
+  particleDensity: number; // 0.3 .. 1.8
+  scale: number; // 0.7 .. 1.4
+  motionIntensity: number; // 0.2 .. 1.8
   cameraSensitivity: number; // 0.4 .. 1.8
+
+  // Advanced View Options
   showLabels: boolean;
-  motionIntensity: number; // 0.3 .. 1.6
+  showOutlines: boolean;
+  showGuides: boolean;
+  enableEnvEffects: boolean;
+  depthOfField: boolean;
+  lightingIntensity: number;
+  backgroundIntensity: number;
   quality: QualityPresetId;
 }
 
 export const DEFAULT_VISUAL_SETTINGS: StudioVisualSettings = {
+  presetId: "natural_microscopic",
+
+  // 1. Basic Adjustments
+  brightness: 4,
+  exposure: 0.12,
+  contrast: 10,
+  saturation: 4,
+  vibrance: 8,
+  gamma: 1.0,
+
+  // 2. Colour & Tone
+  hueShift: 0,
+  temperature: 0,
+  tint: 0,
+  colourBalance: 0,
+  toneMappingMode: "aces",
+  whiteBalance: 0,
+  preserveComponentColours: true,
+
+  // 3. Highlights & Shadows
+  highlights: 0,
+  shadows: 10,
+  whites: 4,
+  blacks: 0,
+  blackPoint: 2,
+  whitePoint: 98,
+  shadowLift: 12,
+  highlightRecovery: 16,
+
+  // 4. Lighting & Ambience
+  ambientLight: 105,
+  directionalLight: 125,
+  lightingDirection: 35,
+  specularReflection: 50,
+  rimLighting: 55,
+  shadowIntensity: 48,
+  shadowSoftness: 60,
+
+  // 5. Detail & Sharpness
+  sharpness: 28,
+  clarity: 16,
+  edgeDefinition: 22,
+  depthBlur: 10,
+  bloomGlow: 14,
+  chromaticAberration: 0,
+
+  // 6. Background & Environment
+  backgroundTheme: "natural",
+  customBackgroundHex: "#2A1F28",
+  backgroundBrightness: 26,
+  fogDepth: 24,
+  vignette: 22,
+  vesselOpacity: 36,
+  plasmaTint: 32,
+
+  // 7. Rendering Quality & Simulation
+  antiAliasing: true,
+  renderResolution: "high",
+  fpsLimit: 60,
   cellDensity: 1.0,
   animationSpeed: 1.0,
   particleDensity: 1.0,
   scale: 1.0,
-  lightingIntensity: 1.0,
-  backgroundIntensity: 1.0,
-  depthOfField: true,
-  cameraSensitivity: 1.0,
-  showLabels: true,
   motionIntensity: 1.0,
+  cameraSensitivity: 1.0,
+
+  // Advanced View Options
+  showLabels: true,
+  showOutlines: false,
+  showGuides: true,
+  enableEnvEffects: true,
+  depthOfField: true,
+  lightingIntensity: 1.05,
+  backgroundIntensity: 1.0,
   quality: "balanced",
 };
+
+export const VIEW_PRESETS: Array<{
+  id: Exclude<ViewPresetId, "custom">;
+  label: string;
+  description: string;
+  patch: Partial<StudioVisualSettings>;
+}> = [
+  {
+    id: "natural_microscopic",
+    label: "Natural Microscopic",
+    description: "True-to-life hematology colour fidelity with balanced depth.",
+    patch: { ...DEFAULT_VISUAL_SETTINGS, presetId: "natural_microscopic" },
+  },
+  {
+    id: "clinical_clarity",
+    label: "Clinical Clarity",
+    description: "High legibility, crisp edges, and neutral diagnostic lighting.",
+    patch: {
+      presetId: "clinical_clarity",
+      brightness: 12,
+      exposure: 0.22,
+      contrast: 18,
+      saturation: 2,
+      vibrance: 6,
+      gamma: 1.0,
+      ambientLight: 125,
+      directionalLight: 135,
+      sharpness: 46,
+      clarity: 32,
+      edgeDefinition: 42,
+      bloomGlow: 8,
+      vignette: 10,
+      backgroundTheme: "clinical",
+      backgroundBrightness: 38,
+      fogDepth: 14,
+      showOutlines: true,
+    },
+  },
+  {
+    id: "soft_scientific",
+    label: "Soft Scientific",
+    description: "Gentle highlights, low glare, and smooth physiological shading.",
+    patch: {
+      presetId: "soft_scientific",
+      brightness: 6,
+      exposure: 0.08,
+      contrast: -6,
+      saturation: -4,
+      vibrance: 4,
+      highlights: -18,
+      shadows: 18,
+      shadowLift: 24,
+      highlightRecovery: 32,
+      ambientLight: 120,
+      directionalLight: 95,
+      specularReflection: 28,
+      sharpness: 14,
+      clarity: 6,
+      bloomGlow: 18,
+      backgroundTheme: "natural",
+      backgroundBrightness: 28,
+      vignette: 18,
+    },
+  },
+  {
+    id: "high_detail",
+    label: "High Detail",
+    description: "Enhanced micro-surface structure, biconcave contours, and sharpness.",
+    patch: {
+      presetId: "high_detail",
+      brightness: 4,
+      exposure: 0.16,
+      contrast: 24,
+      saturation: 8,
+      vibrance: 14,
+      sharpness: 68,
+      clarity: 48,
+      edgeDefinition: 58,
+      specularReflection: 68,
+      rimLighting: 78,
+      shadowIntensity: 68,
+      shadowSoftness: 35,
+      bloomGlow: 10,
+      renderResolution: "ultra",
+      antiAliasing: true,
+    },
+  },
+  {
+    id: "cinematic_biological",
+    label: "Cinematic Biological",
+    description: "Rich volumetric depth, subtle rim glow, and focused vignette.",
+    patch: {
+      presetId: "cinematic_biological",
+      brightness: 0,
+      exposure: 0.18,
+      contrast: 22,
+      saturation: 12,
+      vibrance: 20,
+      shadows: 6,
+      highlights: 12,
+      ambientLight: 82,
+      directionalLight: 148,
+      specularReflection: 72,
+      rimLighting: 96,
+      shadowIntensity: 72,
+      depthBlur: 34,
+      bloomGlow: 34,
+      vignette: 48,
+      backgroundTheme: "dark",
+      backgroundBrightness: 16,
+      fogDepth: 36,
+    },
+  },
+  {
+    id: "neutral_lighting",
+    label: "Neutral Lighting",
+    description: "Zero temperature/tint bias with uniform multi-directional illumination.",
+    patch: {
+      presetId: "neutral_lighting",
+      brightness: 8,
+      exposure: 0.1,
+      contrast: 8,
+      saturation: 0,
+      vibrance: 0,
+      temperature: 0,
+      tint: 0,
+      colourBalance: 0,
+      whiteBalance: 0,
+      hueShift: 0,
+      toneMappingMode: "neutral",
+      ambientLight: 130,
+      directionalLight: 115,
+      rimLighting: 40,
+      specularReflection: 40,
+      backgroundTheme: "clinical",
+      backgroundBrightness: 34,
+      vignette: 8,
+    },
+  },
+  {
+    id: "dark_laboratory",
+    label: "Dark Laboratory",
+    description: "Deep darkfield microscopy backdrop with crisp luminous cells.",
+    patch: {
+      presetId: "dark_laboratory",
+      brightness: -2,
+      exposure: 0.15,
+      contrast: 20,
+      saturation: 10,
+      vibrance: 16,
+      ambientLight: 85,
+      directionalLight: 140,
+      rimLighting: 90,
+      bloomGlow: 28,
+      vignette: 44,
+      backgroundTheme: "dark",
+      backgroundBrightness: 10,
+      fogDepth: 30,
+      vesselOpacity: 28,
+    },
+  },
+  {
+    id: "bright_laboratory",
+    label: "Bright Laboratory",
+    description: "Brightfield microscope illumination with clean light backdrop.",
+    patch: {
+      presetId: "bright_laboratory",
+      brightness: 18,
+      exposure: 0.28,
+      contrast: 12,
+      saturation: 4,
+      vibrance: 8,
+      shadowLift: 28,
+      ambientLight: 145,
+      directionalLight: 135,
+      rimLighting: 35,
+      bloomGlow: 6,
+      vignette: 6,
+      backgroundTheme: "light",
+      backgroundBrightness: 82,
+      fogDepth: 12,
+      vesselOpacity: 26,
+      plasmaTint: 20,
+    },
+  },
+];
 
 export const LAYER_GROUPS: Array<{
   title: string;
@@ -489,30 +1008,83 @@ export const LAYER_GROUPS: Array<{
   {
     title: "Cellular Components",
     items: [
-      { key: "rbc", label: "Red Blood Cells", color: "#C81E3A" },
-      { key: "reticulocyte", label: "Reticulocytes", color: "#9F4B7A" },
-      { key: "neutrophil", label: "Neutrophils", color: "#397F79" },
-      { key: "lymphocyte", label: "Lymphocytes", color: "#3D6A99" },
-      { key: "monocyte", label: "Monocytes", color: "#5E7B8C" },
-      { key: "eosinophil", label: "Eosinophils", color: "#D97742" },
-      { key: "basophil", label: "Basophils", color: "#6B5B95" },
-      { key: "platelet", label: "Platelets", color: "#D4A34E" },
+      { key: "rbc", label: BIOLOGICAL_COLOUR_REGISTRY.rbc.name, color: BIOLOGICAL_COLOUR_REGISTRY.rbc.legendHex },
+      { key: "reticulocyte", label: BIOLOGICAL_COLOUR_REGISTRY.reticulocyte.name, color: BIOLOGICAL_COLOUR_REGISTRY.reticulocyte.legendHex },
+      { key: "neutrophil", label: BIOLOGICAL_COLOUR_REGISTRY.neutrophil.name, color: BIOLOGICAL_COLOUR_REGISTRY.neutrophil.legendHex },
+      { key: "lymphocyte", label: BIOLOGICAL_COLOUR_REGISTRY.lymphocyte.name, color: BIOLOGICAL_COLOUR_REGISTRY.lymphocyte.legendHex },
+      { key: "monocyte", label: BIOLOGICAL_COLOUR_REGISTRY.monocyte.name, color: BIOLOGICAL_COLOUR_REGISTRY.monocyte.legendHex },
+      { key: "eosinophil", label: BIOLOGICAL_COLOUR_REGISTRY.eosinophil.name, color: BIOLOGICAL_COLOUR_REGISTRY.eosinophil.legendHex },
+      { key: "basophil", label: BIOLOGICAL_COLOUR_REGISTRY.basophil.name, color: BIOLOGICAL_COLOUR_REGISTRY.basophil.legendHex },
+      { key: "platelet", label: BIOLOGICAL_COLOUR_REGISTRY.platelet.name, color: BIOLOGICAL_COLOUR_REGISTRY.platelet.legendHex },
     ],
   },
   {
     title: "Plasma & Molecular Layers",
     items: [
-      { key: "plasma", label: "Blood Plasma", color: "#C8A96B" },
-      { key: "plasma_proteins", label: "Plasma Proteins", color: "#6BA39D" },
-      { key: "electrolytes", label: "Electrolytes", color: "#5E86A4" },
-      { key: "nutrients", label: "Nutrients & Solutes", color: "#8FA876" },
-      { key: "antibodies", label: "Antibodies & Ig", color: "#7E6BA8" },
-      { key: "lipoproteins", label: "Lipoproteins (LDL/HDL)", color: "#D99B38" },
-      { key: "oxygen_transport", label: "O2 / CO2 Transport", color: "#E05263" },
-      { key: "clotting", label: "Clot & Fibrin Mesh", color: "#C98B42" },
+      { key: "plasma", label: BIOLOGICAL_COLOUR_REGISTRY.plasma.name, color: BIOLOGICAL_COLOUR_REGISTRY.plasma.legendHex },
+      { key: "plasma_proteins", label: BIOLOGICAL_COLOUR_REGISTRY.plasma_proteins.name, color: BIOLOGICAL_COLOUR_REGISTRY.plasma_proteins.legendHex },
+      { key: "electrolytes", label: BIOLOGICAL_COLOUR_REGISTRY.electrolytes.name, color: BIOLOGICAL_COLOUR_REGISTRY.electrolytes.legendHex },
+      { key: "nutrients", label: BIOLOGICAL_COLOUR_REGISTRY.nutrients.name, color: BIOLOGICAL_COLOUR_REGISTRY.nutrients.legendHex },
+      { key: "antibodies", label: BIOLOGICAL_COLOUR_REGISTRY.antibodies.name, color: BIOLOGICAL_COLOUR_REGISTRY.antibodies.legendHex },
+      { key: "lipoproteins", label: BIOLOGICAL_COLOUR_REGISTRY.lipoproteins.name, color: BIOLOGICAL_COLOUR_REGISTRY.lipoproteins.legendHex },
+      { key: "oxygen_transport", label: BIOLOGICAL_COLOUR_REGISTRY.oxygen_transport.name, color: BIOLOGICAL_COLOUR_REGISTRY.oxygen_transport.legendHex },
+      { key: "clotting", label: BIOLOGICAL_COLOUR_REGISTRY.clotting.name, color: BIOLOGICAL_COLOUR_REGISTRY.clotting.legendHex },
     ],
   },
 ];
+
+/**
+ * Returns the effective hex swatch for a component, synchronized with global
+ * hue/saturation if Component Colour Lock is disabled.
+ */
+export function getComponentDisplayHex(
+  key: BloodLayerKey,
+  settings?: Pick<StudioVisualSettings, "preserveComponentColours" | "hueShift" | "saturation">
+): string {
+  const base = BIOLOGICAL_COLOUR_REGISTRY[key].legendHex;
+  if (!settings || settings.preserveComponentColours) return base;
+  if (settings.hueShift === 0 && settings.saturation === 0) return base;
+
+  const r = parseInt(base.slice(1, 3), 16) / 255;
+  const g = parseInt(base.slice(3, 5), 16) / 255;
+  const b = parseInt(base.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case r:
+        h = (g - b) / d + (g < b ? 6 : 0);
+        break;
+      case g:
+        h = (b - r) / d + 2;
+        break;
+      default:
+        h = (r - g) / d + 4;
+        break;
+    }
+    h /= 6;
+  }
+  const nh = (((h * 360 + settings.hueShift) % 360) + 360) % 360 / 360;
+  const ns = Math.max(0, Math.min(1, s * (1 + settings.saturation / 100)));
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + ns) : l + ns - l * ns;
+  const p = 2 * l - q;
+  const toHex = (v: number) => Math.round(Math.max(0, Math.min(255, v * 255))).toString(16).padStart(2, "0");
+  return `#${toHex(hue2rgb(p, q, nh + 1 / 3))}${toHex(hue2rgb(p, q, nh))}${toHex(hue2rgb(p, q, nh - 1 / 3))}`.toUpperCase();
+}
 
 import type { ReportDetail } from "@/lib/types";
 

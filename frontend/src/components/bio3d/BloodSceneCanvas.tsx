@@ -5,12 +5,15 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { useReducedMotion } from "@/lib/motion";
 import {
+  BIOLOGICAL_COLOUR_REGISTRY,
   BIOLOGICAL_COMPONENTS,
+  getComponentDisplayHex,
   type BloodLayerKey,
   type CameraPresetId,
   type LayerSelectionMap,
   type StudioVisualSettings,
 } from "./bloodKnowledge";
+import { createBioPostProcessing } from "./postProcessing";
 import {
   buildAntibodyGeometry,
   buildBiconcaveRbcGeometry,
@@ -21,6 +24,11 @@ import {
   type WbcSubtype,
 } from "./cellGeometries";
 
+export interface SceneViewAction {
+  type: "zoom_in" | "zoom_out" | "rotate_left" | "rotate_right" | "focus_selected";
+  nonce: number;
+}
+
 interface BloodSceneCanvasProps {
   layers: LayerSelectionMap;
   settings: StudioVisualSettings;
@@ -30,6 +38,7 @@ interface BloodSceneCanvasProps {
   cameraResetNonce: number;
   selectedLayer: BloodLayerKey | null;
   onSelectComponent: (layerKey: BloodLayerKey | null) => void;
+  viewAction?: SceneViewAction | null;
 }
 
 interface FlowParticle {
@@ -94,6 +103,7 @@ export function BloodSceneCanvas({
   cameraResetNonce,
   selectedLayer,
   onSelectComponent,
+  viewAction,
 }: BloodSceneCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -108,6 +118,7 @@ export function BloodSceneCanvas({
   const reducedMotionRef = useRef(reducedMotion);
   const onSelectRef = useRef(onSelectComponent);
   const selectedLayerRef = useRef(selectedLayer);
+  const viewActionRef = useRef<SceneViewAction | null>(null);
   const cameraGoalRef = useRef<{
     pos: THREE.Vector3;
     target: THREE.Vector3;
@@ -117,6 +128,12 @@ export function BloodSceneCanvas({
     target: new THREE.Vector3(...CAMERA_PRESET_TARGETS.overview.target),
     active: false,
   });
+
+  useEffect(() => {
+    if (viewAction) {
+      viewActionRef.current = viewAction;
+    }
+  }, [viewAction]);
 
   useEffect(() => {
     layersRef.current = layers;
@@ -174,13 +191,15 @@ export function BloodSceneCanvas({
     }
 
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.28;
+    renderer.toneMappingExposure = 1.05;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const scene = new THREE.Scene();
-    const baseBg = new THREE.Color(0x2c111b);
+    const baseBg = new THREE.Color(0x24161e);
     scene.background = baseBg.clone();
-    const sceneFog = new THREE.FogExp2(0x2c111b, 0.022);
+    const sceneFog = new THREE.FogExp2(0x24161e, 0.012);
     scene.fog = sceneFog;
 
     const initW = container.clientWidth || 960;
@@ -188,30 +207,45 @@ export function BloodSceneCanvas({
     const camera = new THREE.PerspectiveCamera(42, initW / Math.max(1, initH), 0.1, 100);
     camera.position.set(...CAMERA_PRESET_TARGETS.overview.pos);
 
+    const postFx = createBioPostProcessing(renderer, scene, camera, initW, initH);
+
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
     controls.minDistance = 2.6;
     controls.maxDistance = 22.0;
 
-    // Photorealistic Biological LightingSystem
-    const hemiLight = new THREE.HemisphereLight(0xfff6ed, 0x6b2232, 1.55);
-    const keyLight = new THREE.DirectionalLight(0xfff5eb, 2.2);
+    // Neutral, spatially uniform multi-directional biological lighting (zero side-to-side colour cast)
+    const hemiLight = new THREE.HemisphereLight(0xfcfcfc, 0xc8c8c8, 1.35);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.85);
     keyLight.position.set(5, 7, 8);
-    const rimLight = new THREE.DirectionalLight(0x9ee0d5, 1.15);
-    rimLight.position.set(-7, -4, -6);
-    const warmPoint = new THREE.PointLight(0xff7f66, 1.8, 28);
-    warmPoint.position.set(2, 1.8, 4.5);
-    const fillPoint = new THREE.PointLight(0xffbe94, 1.15, 26);
-    fillPoint.position.set(-4.5, -1.6, 3.5);
-    scene.add(hemiLight, keyLight, rimLight, warmPoint, fillPoint);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 30;
+    keyLight.shadow.camera.left = -11;
+    keyLight.shadow.camera.right = 11;
+    keyLight.shadow.camera.top = 6;
+    keyLight.shadow.camera.bottom = -6;
+    keyLight.shadow.bias = -0.0005;
+
+    const fillLight = new THREE.DirectionalLight(0xf7f7f7, 0.95);
+    fillLight.position.set(-5, -3, 7);
+
+    const rimLight = new THREE.DirectionalLight(0xffffff, 0.85);
+    rimLight.position.set(0, 4, -8);
+
+    const backFillLight = new THREE.DirectionalLight(0xf5f5f5, 0.55);
+    backFillLight.position.set(0, -5, -6);
+
+    scene.add(hemiLight, keyLight, fillLight, rimLight, backFillLight);
 
     // BloodFlowEnvironment & PlasmaLayer
     const vesselGroup = new THREE.Group();
-    const vesselGeom = new THREE.CylinderGeometry(4.2, 4.2, 22, 40, 1, true);
+    const vesselGeom = new THREE.CylinderGeometry(4.2, 4.2, 22, 44, 1, true);
     vesselGeom.rotateZ(Math.PI / 2);
     const vesselMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf0b59c,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.plasma.materialHex),
       transparent: true,
       opacity: 0.13,
       roughness: 0.25,
@@ -223,89 +257,93 @@ export function BloodSceneCanvas({
     vesselMesh.userData = { layerKey: "plasma" as BloodLayerKey };
     vesselGroup.add(vesselMesh);
 
+    const ringGroup = new THREE.Group();
     const ringGeom = new THREE.TorusGeometry(4.18, 0.02, 10, 56);
     ringGeom.rotateY(Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xf2c6b4,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.plasma.highlightHex),
       transparent: true,
-      opacity: 0.11,
+      opacity: 0.14,
     });
     const ringOffsets = [-8, -4, 0, 4, 8];
     for (const rx of ringOffsets) {
       const ring = new THREE.Mesh(ringGeom, ringMat);
       ring.position.x = rx;
-      vesselGroup.add(ring);
+      ringGroup.add(ring);
     }
+    vesselGroup.add(ringGroup);
     scene.add(vesselGroup);
 
-    // Shared geometries & materials (white base when using instanceColor to prevent double-darkening)
-    const rbcGeom = buildBiconcaveRbcGeometry(28, 16, 0.54);
+    // Shared geometries & materials strictly anchored to BIOLOGICAL_COLOUR_REGISTRY
+    const rbcGeom = buildBiconcaveRbcGeometry(32, 18, 0.54);
     const rbcMat = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      roughness: 0.26,
-      metalness: 0.03,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.18,
-      sheen: 0.45,
-      sheenRoughness: 0.4,
-      sheenColor: new THREE.Color(0xff99a8),
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.rbc.materialHex),
+      roughness: 0.28,
+      metalness: 0.02,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.22,
+      sheen: 0.32,
+      sheenRoughness: 0.45,
+      sheenColor: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.rbc.highlightHex),
     });
 
     const reticGeom = buildReticulocyteGeometry();
     const reticMat = new THREE.MeshPhysicalMaterial({
-      color: 0x9f4b7a,
-      roughness: 0.38,
-      clearcoat: 0.25,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.reticulocyte.materialHex),
+      roughness: 0.34,
+      clearcoat: 0.28,
     });
 
     const pltDiscGeom = buildPlateletGeometry(false);
     const pltSpikeGeom = buildPlateletGeometry(true);
     const pltMat = new THREE.MeshStandardMaterial({
-      color: 0xd9ab57,
-      roughness: 0.45,
-      metalness: 0.05,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.platelet.materialHex),
+      roughness: 0.4,
+      metalness: 0.04,
     });
 
-    const sphereGeom = new THREE.SphereGeometry(0.14, 14, 12);
+    const sphereGeom = new THREE.SphereGeometry(0.14, 16, 14);
     const proteinMat = new THREE.MeshStandardMaterial({
-      color: 0x6ba39d,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.plasma_proteins.materialHex),
       roughness: 0.3,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
     });
     const electrolyteMat = new THREE.MeshStandardMaterial({
-      color: 0x6ea4d0,
-      emissive: 0x1b3a54,
-      roughness: 0.2,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.electrolytes.materialHex),
+      emissive: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.electrolytes.materialHex),
+      emissiveIntensity: 0.16,
+      roughness: 0.22,
     });
     const nutrientMat = new THREE.MeshStandardMaterial({
-      color: 0x92b874,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.nutrients.materialHex),
       roughness: 0.35,
     });
     const lipoproteinMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.lipoproteins.materialHex),
       roughness: 0.3,
-      metalness: 0.08,
+      metalness: 0.06,
     });
     const oxygenMat = new THREE.MeshStandardMaterial({
-      color: 0xff6b7a,
-      emissive: 0x5c101b,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.oxygen_transport.materialHex),
+      emissive: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.oxygen_transport.materialHex),
+      emissiveIntensity: 0.22,
       roughness: 0.2,
     });
 
     const antibodyGeom = buildAntibodyGeometry();
     const antibodyMat = new THREE.MeshStandardMaterial({
-      color: 0x9d8bd1,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.antibodies.materialHex),
       roughness: 0.35,
-      metalness: 0.1,
+      metalness: 0.08,
     });
 
     const fibrinGeom = new THREE.CylinderGeometry(0.02, 0.02, 2.4, 8);
     const fibrinMat = new THREE.MeshStandardMaterial({
-      color: 0xebd9b7,
-      roughness: 0.45,
+      color: new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.clotting.materialHex),
+      roughness: 0.42,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
     });
 
     // Instanced Layer Capacities
@@ -344,9 +382,9 @@ export function BloodSceneCanvas({
     const fibrinInst = new THREE.InstancedMesh(fibrinGeom, fibrinMat, MAX_FIBRIN);
     fibrinInst.userData = { layerKey: "clotting" as BloodLayerKey };
 
-    // Initialize lipoprotein colors (LDL golden vs HDL teal)
-    const ldlColor = new THREE.Color(0xe5a94c);
-    const hdlColor = new THREE.Color(0x397f79);
+    // Initialize lipoprotein colors within the assigned Lipoprotein golden-amber family
+    const ldlColor = new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.lipoproteins.materialHex);
+    const hdlColor = new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.lipoproteins.highlightHex);
     for (let i = 0; i < MAX_LIPO; i++) {
       lipoInst.setColorAt(i, i % 3 === 0 ? hdlColor : ldlColor);
     }
@@ -402,9 +440,7 @@ export function BloodSceneCanvas({
     const fibrinSeeds = makeFlowSeeds(MAX_FIBRIN, 111, [0.01, 0.02]);
 
     const dummy = new THREE.Object3D();
-    const tempColor = new THREE.Color();
-    const oxyRed = new THREE.Color(0xd91e3a);
-    const deoxyRed = new THREE.Color(0x82172a);
+    const bgTempColor = new THREE.Color();
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
 
@@ -547,34 +583,32 @@ export function BloodSceneCanvas({
         dummy.scale.setScalar(s);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
-
-        if (options?.isRbc) {
-          if (layersRef.current.oxygen_transport) {
-            const oxMix = p.t < 0.5 ? 1.0 : 0.25;
-            tempColor.copy(deoxyRed).lerp(oxyRed, oxMix);
-            mesh.setColorAt(i, tempColor);
-          } else {
-            // Natural oxygenated crimson variation per erythrocyte
-            tempColor.setHSL(0.97 + p.variant * 0.018, 0.84, 0.40 + p.variant * 0.08);
-            mesh.setColorAt(i, tempColor);
-          }
-        }
       }
       mesh.instanceMatrix.needsUpdate = true;
-      if (options?.isRbc && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
 
     function syncSize() {
       if (!container) return;
       const w = container.clientWidth || 960;
       const h = container.clientHeight || 540;
-      const q = settingsRef.current.quality;
-      const maxDpr = q === "low" ? 1.0 : q === "high" ? 1.75 : 1.35;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+      const S = settingsRef.current;
+      const resScale =
+        S.renderResolution === "low"
+          ? 0.75
+          : S.renderResolution === "medium"
+            ? 1.0
+            : S.renderResolution === "ultra"
+              ? Math.min(window.devicePixelRatio || 1, 2.0)
+              : Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = S.antiAliasing ? resScale : Math.min(1.0, resScale);
+      renderer.setPixelRatio(dpr);
       renderer.setSize(w, h, false);
+      postFx.setSize(w, h);
       camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
     }
+
+    let lastAppliedDprKey = "";
 
     function renderFrame(dt: number) {
       const L = layersRef.current;
@@ -582,22 +616,124 @@ export function BloodSceneCanvas({
       const speedMul = pausedRef.current || reducedMotionRef.current ? 0 : S.animationSpeed * S.motionIntensity;
       elapsed += dt * speedMul;
 
-      // Update lighting & warm arterial plasma atmosphere
-      hemiLight.intensity = 1.55 * S.lightingIntensity;
-      keyLight.intensity = 2.2 * S.lightingIntensity;
-      rimLight.intensity = 1.15 * S.lightingIntensity;
-      warmPoint.intensity = 1.8 * S.lightingIntensity;
-      fillPoint.intensity = 1.15 * S.lightingIntensity;
-      const bgScale = Math.max(0.4, S.backgroundIntensity);
-      const bgR = Math.min(0.45, 0.18 * bgScale);
-      const bgG = Math.min(0.24, 0.068 * bgScale);
-      const bgB = Math.min(0.30, 0.105 * bgScale);
-      (scene.background as THREE.Color).setRGB(bgR, bgG, bgB);
-      sceneFog.color.setRGB(bgR, bgG, bgB);
+      // Keep pixel ratio synced if renderResolution or antiAliasing changed
+      const dprKey = `${S.renderResolution}:${S.antiAliasing}`;
+      if (dprKey !== lastAppliedDprKey) {
+        lastAppliedDprKey = dprKey;
+        syncSize();
+      }
+
+      // Tone mapping mode
+      renderer.toneMapping =
+        S.toneMappingMode === "reinhard"
+          ? THREE.ReinhardToneMapping
+          : S.toneMappingMode === "neutral"
+            ? THREE.NeutralToneMapping
+            : S.toneMappingMode === "linear"
+              ? THREE.LinearToneMapping
+              : THREE.ACESFilmicToneMapping;
+
+      // Neutral, spatially uniform lighting driven by Adjust 3D View controls
+      const az = (S.lightingDirection * Math.PI) / 180;
+      keyLight.position.set(Math.sin(az) * 8.5, 6.8, Math.cos(az) * 8.5);
+      fillLight.position.set(-Math.sin(az) * 7.5, -2.8, -Math.cos(az) * 4.5 + 5.0);
+
+      const ambFactor = S.ambientLight / 100;
+      const dirFactor = S.directionalLight / 100;
+      const rimFactor = S.rimLighting / 100;
+      hemiLight.intensity = 1.25 * ambFactor;
+      keyLight.intensity = 1.55 * dirFactor;
+      fillLight.intensity = 0.85 * dirFactor;
+      rimLight.intensity = 0.95 * rimFactor;
+      backFillLight.intensity = 0.5 * ambFactor;
+
+      // Shadows
+      const shadowsOn = S.shadowIntensity > 4;
+      renderer.shadowMap.enabled = shadowsOn;
+      keyLight.castShadow = shadowsOn;
+      keyLight.shadow.intensity = S.shadowIntensity / 100;
+      keyLight.shadow.radius = 1 + (S.shadowSoftness / 100) * 6;
+
+      // Specular / surface sheen & optional outlines/selection highlight
+      const spec = S.specularReflection / 100;
+      rbcMat.clearcoat = 0.15 + spec * 0.75;
+      rbcMat.sheen = 0.1 + spec * 0.45;
+      rbcMat.roughness = 0.46 - spec * 0.24;
+      rbcMat.emissive.set(BIOLOGICAL_COLOUR_REGISTRY.rbc.materialHex);
+      rbcMat.emissiveIntensity =
+        selectedLayerRef.current === "rbc" ? 0.28 : S.showOutlines ? 0.1 : 0.0;
+
+      // Background theme, brightness, fog, vessel opacity & plasma tint
+      const themeHex =
+        S.backgroundTheme === "dark"
+          ? "#0B0F17"
+          : S.backgroundTheme === "light"
+            ? "#E8EDF2"
+            : S.backgroundTheme === "clinical"
+              ? "#16222B"
+              : S.backgroundTheme === "custom"
+                ? S.customBackgroundHex
+                : "#261922";
+      bgTempColor.set(themeHex);
+      const brightFactor =
+        S.backgroundTheme === "light"
+          ? 0.55 + (S.backgroundBrightness / 100) * 0.55
+          : 0.35 + (S.backgroundBrightness / 100) * 1.45;
+      bgTempColor.multiplyScalar(brightFactor);
+      if (S.plasmaTint > 0) {
+        const plasmaCol = new THREE.Color(BIOLOGICAL_COLOUR_REGISTRY.plasma.materialHex);
+        bgTempColor.lerp(plasmaCol, (S.plasmaTint / 100) * 0.16);
+      }
+      (scene.background as THREE.Color).copy(bgTempColor);
+      sceneFog.color.copy(bgTempColor);
+      sceneFog.density = S.enableEnvEffects ? (S.fogDepth / 100) * 0.045 : 0;
+
       vesselGroup.visible = L.plasma;
+      ringGroup.visible = S.showGuides;
+      vesselMat.opacity = (S.vesselOpacity / 100) * 0.35;
+      ringMat.opacity = S.showGuides ? 0.14 : 0;
 
       controls.rotateSpeed = 0.75 * S.cameraSensitivity;
       controls.zoomSpeed = 0.9 * S.cameraSensitivity;
+
+      // Handle one-shot view actions from UI
+      if (viewActionRef.current) {
+        const act = viewActionRef.current;
+        viewActionRef.current = null;
+        const offset = camera.position.clone().sub(controls.target);
+        if (act.type === "zoom_in") {
+          offset.multiplyScalar(0.8);
+          cameraGoalRef.current = {
+            pos: controls.target.clone().add(offset),
+            target: controls.target.clone(),
+            active: true,
+          };
+        } else if (act.type === "zoom_out") {
+          offset.multiplyScalar(1.25);
+          cameraGoalRef.current = {
+            pos: controls.target.clone().add(offset),
+            target: controls.target.clone(),
+            active: true,
+          };
+        } else if (act.type === "rotate_left" || act.type === "rotate_right") {
+          const angle = act.type === "rotate_left" ? 0.35 : -0.35;
+          offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+          cameraGoalRef.current = {
+            pos: controls.target.clone().add(offset),
+            target: controls.target.clone(),
+            active: true,
+          };
+        } else if (act.type === "focus_selected" && selectedLayerRef.current) {
+          const sel = selectedLayerRef.current;
+          const matchWbc = wbcGroups.find((w) => w.subtype === sel && w.group.visible);
+          const targetPt = matchWbc ? matchWbc.group.position.clone() : new THREE.Vector3(0, 0, 0);
+          cameraGoalRef.current = {
+            pos: targetPt.clone().add(new THREE.Vector3(0.5, 0.4, 4.2)),
+            target: targetPt,
+            active: true,
+          };
+        }
+      }
 
       if (cameraGoalRef.current.active) {
         camera.position.lerp(cameraGoalRef.current.pos, 0.08);
@@ -608,7 +744,14 @@ export function BloodSceneCanvas({
       }
       controls.update();
 
-      const qFactor = S.quality === "low" ? 0.55 : S.quality === "high" ? 1.1 : 0.85;
+      const qFactor =
+        S.renderResolution === "low"
+          ? 0.55
+          : S.renderResolution === "medium"
+            ? 0.8
+            : S.renderResolution === "ultra"
+              ? 1.25
+              : 1.0;
       const cellMul = S.cellDensity * qFactor;
       const partMul = S.particleDensity * qFactor;
 
@@ -622,8 +765,7 @@ export function BloodSceneCanvas({
           1.0,
           3.3,
           dt,
-          speedMul,
-          { isRbc: true }
+          speedMul
         );
       }
 
@@ -780,11 +922,24 @@ export function BloodSceneCanvas({
         item.group.scale.setScalar(S.scale * selBoost);
       }
 
-      renderer.render(scene, camera);
+      const renderW = container?.clientWidth || 960;
+      const renderH = container?.clientHeight || 540;
+      postFx.updateUniforms(S, renderW, renderH);
+      postFx.composer.render();
     }
 
     function tick(now: number) {
-      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      const minFrameMs = 1000 / Math.max(30, settingsRef.current.fpsLimit || 60);
+      const rawMs = now - lastTime;
+      if (rawMs < minFrameMs * 0.92) {
+        if (!document.hidden && inViewport) {
+          rafId = window.requestAnimationFrame(tick);
+        } else {
+          rafId = 0;
+        }
+        return;
+      }
+      const dt = Math.min(rawMs / 1000, 0.05);
       lastTime = now;
       if (!document.hidden && inViewport) {
         renderFrame(dt);
@@ -857,6 +1012,7 @@ export function BloodSceneCanvas({
       fibrinGeom.dispose();
       fibrinMat.dispose();
       wbcShared.dispose();
+      postFx.dispose();
       renderer.dispose();
     };
   }, []);
@@ -891,7 +1047,7 @@ export function BloodSceneCanvas({
               >
                 <span
                   className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: BIOLOGICAL_COMPONENTS[k].accentColor }}
+                  style={{ backgroundColor: getComponentDisplayHex(k, settings) }}
                 />
                 {BIOLOGICAL_COMPONENTS[k].name.split(" (")[0]}
               </span>
