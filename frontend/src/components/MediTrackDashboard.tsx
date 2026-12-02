@@ -32,6 +32,7 @@ import {
   OrganExplorerView,
   QualityCenterView,
 } from "./AdvancedViews";
+import { FloatingChatDrawer } from "./FloatingChatDrawer";
 import { OverviewDashboard } from "./OverviewDashboard";
 import { ComparisonView, PassportView } from "./PassportAndCompare";
 import { ReportBreakdownTab } from "./ReportBreakdownTab";
@@ -609,6 +610,9 @@ export function MediTrackDashboard() {
           </div>
         </div>
       )}
+
+      {/* Floating Bottom-Right Chatbot & Slide-In Drawer */}
+      <FloatingChatDrawer />
     </div>
   );
 }
