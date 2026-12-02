@@ -491,6 +491,7 @@ export function MediTrackDashboard() {
           {activeTab === "overview" && (
             <OverviewDashboard
               activeReport={activeReport}
+              refreshVersion={trendRefreshVersion}
               onNavigate={navigateTo}
               onOpenReport={handleSelectReport}
             />

@@ -13,10 +13,11 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { fetchRelationships, fetchTrend } from "@/lib/api";
+import { fetchPassportList, fetchRelationships, fetchTrend } from "@/lib/api";
 import {
   TREND_BIOMARKERS,
   type BiomarkerStatus,
+  type PassportSummaryItem,
   type RelationshipsResponse,
   type TrendPoint,
   type TrendResponse,
@@ -124,6 +125,7 @@ export function TrendTrackerTab({
   const [trend, setTrend] = useState<TrendResponse | null>(null);
   const [relationships, setRelationships] =
     useState<RelationshipsResponse | null>(null);
+  const [availableMarkers, setAvailableMarkers] = useState<PassportSummaryItem[]>([]);
   const [rangeFilter, setRangeFilter] = useState<"all" | "5y" | "3y" | "1y" | "6m">("all");
   const [reloadNonce, setReloadNonce] = useState(0);
   const [chartType, setChartType] = useState<"band_line" | "line" | "area">("band_line");
@@ -139,20 +141,27 @@ export function TrendTrackerTab({
     let cancelled = false;
     async function load() {
       try {
-        const [trendData, relData] = await Promise.all([
+        const [trendRes, relRes, passportRes] = await Promise.allSettled([
           fetchTrend(selectedBiomarker),
           fetchRelationships(),
+          fetchPassportList(),
         ]);
-        if (!cancelled) {
-          setTrend(trendData);
-          setRelationships(relData);
+        if (cancelled) return;
+        if (trendRes.status === "fulfilled") {
+          setTrend(trendRes.value);
           setErrorMessage(null);
-        }
-      } catch (err) {
-        if (!cancelled) {
+        } else {
           setErrorMessage(
-            err instanceof Error ? err.message : "Unable to load trend data."
+            trendRes.reason instanceof Error
+              ? trendRes.reason.message
+              : "Unable to load trend data."
           );
+        }
+        if (relRes.status === "fulfilled") {
+          setRelationships(relRes.value);
+        }
+        if (passportRes.status === "fulfilled") {
+          setAvailableMarkers(passportRes.value);
         }
       } finally {
         if (!cancelled) setIsLoading(false);
@@ -167,16 +176,20 @@ export function TrendTrackerTab({
   const chartData = useMemo<ChartDatum[]>(() => {
     const pts = trend?.points ?? [];
     if (!pts.length) return [];
-    const now = new Date();
+    const sortedDates = pts
+      .map((p) => new Date(p.report_date).getTime())
+      .filter((t) => Number.isFinite(t));
+    const anchorMs = sortedDates.length > 0 ? Math.max(...sortedDates) : 0;
+    const anchor = new Date(anchorMs);
     const cutoff =
       rangeFilter === "6m"
-        ? new Date(now.getFullYear(), now.getMonth() - 6, now.getDate())
+        ? new Date(anchor.getFullYear(), anchor.getMonth() - 6, anchor.getDate())
         : rangeFilter === "1y"
-          ? new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
+          ? new Date(anchor.getFullYear() - 1, anchor.getMonth(), anchor.getDate())
           : rangeFilter === "3y"
-            ? new Date(now.getFullYear() - 3, now.getMonth(), now.getDate())
+            ? new Date(anchor.getFullYear() - 3, anchor.getMonth(), anchor.getDate())
             : rangeFilter === "5y"
-              ? new Date(now.getFullYear() - 5, now.getMonth(), now.getDate())
+              ? new Date(anchor.getFullYear() - 5, anchor.getMonth(), anchor.getDate())
               : null;
     let subset = cutoff
       ? pts.filter((p) => new Date(p.report_date) >= cutoff)
@@ -337,12 +350,44 @@ export function TrendTrackerTab({
         <div className="med-card rounded-2xl p-10 text-center">
           <BarChart3 className="mx-auto h-8 w-8 text-[#6E7F7A]" />
           <p className="mt-3 text-sm font-semibold text-[#1A2E29]">
-            No measurements recorded yet for {selectedLabel}
+            {(trend?.points.length ?? 0) > 0
+              ? `No ${selectedLabel} measurements in the selected date range (${trend?.points.length} total recorded)`
+              : `No measurements recorded yet for ${selectedLabel}`}
           </p>
-          <p className="mt-1 text-xs text-[#6E7F7A]">
-            Upload reports containing {selectedLabel} to visualize longitudinal
-            changes.
-          </p>
+          {(trend?.points.length ?? 0) > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setRangeFilter("all");
+                setStartDate("");
+                setEndDate("");
+              }}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#244B43] px-4 py-2 text-xs font-semibold text-white"
+            >
+              Show ALL (Full History)
+            </button>
+          ) : (
+            <>
+              <p className="mt-1 text-xs text-[#6E7F7A]">
+                Upload reports containing {selectedLabel} to visualize longitudinal
+                changes, or select a tracked biomarker below:
+              </p>
+              {availableMarkers.length > 0 && (
+                <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+                  {availableMarkers.slice(0, 10).map((m) => (
+                    <button
+                      key={m.canonical_name}
+                      type="button"
+                      onClick={() => onSelectBiomarker(m.canonical_name)}
+                      className="rounded-full border border-[#D8D4C5] bg-white px-3 py-1 text-xs font-medium text-[#244B43] hover:bg-[#E2EEE6]"
+                    >
+                      {m.display_name} ({m.latest_value} {m.unit})
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </div>
       ) : (
         <>

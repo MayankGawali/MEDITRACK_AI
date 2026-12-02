@@ -60,10 +60,12 @@ import {
 
 export function OverviewDashboard({
   activeReport,
+  refreshVersion = 0,
   onNavigate,
   onOpenReport,
 }: {
   activeReport: ReportDetail | null;
+  refreshVersion?: number;
   onNavigate: (tab: string) => void;
   onOpenReport: (reportId: number) => void;
 }) {
@@ -83,7 +85,7 @@ export function OverviewDashboard({
     fetchOverview().then(setOverview).catch(() => {});
     fetchLlmHealth().then(setLlmHealth).catch(() => {});
     fetchAiModels().then((m) => { if (m.length > 0) setAvailableModels(m); }).catch(() => {});
-  }, []);
+  }, [refreshVersion]);
 
   useEffect(() => {
     let cancelled = false;
@@ -97,21 +99,25 @@ export function OverviewDashboard({
     return () => {
       cancelled = true;
     };
-  }, [selectedMarker]);
+  }, [selectedMarker, refreshVersion]);
 
   const filteredTrendData = useMemo(() => {
     const pts = trend?.points ?? [];
     if (!pts.length) return [];
-    const now = new Date();
+    const sortedDates = pts
+      .map((p) => new Date(p.report_date).getTime())
+      .filter((t) => Number.isFinite(t));
+    const anchorMs = sortedDates.length > 0 ? Math.max(...sortedDates) : 0;
+    const anchor = new Date(anchorMs);
     const cutoff =
       rangeFilter === "6m"
-        ? new Date(now.getFullYear(), now.getMonth() - 6, now.getDate())
+        ? new Date(anchor.getFullYear(), anchor.getMonth() - 6, anchor.getDate())
         : rangeFilter === "1y"
-          ? new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
+          ? new Date(anchor.getFullYear() - 1, anchor.getMonth(), anchor.getDate())
           : rangeFilter === "3y"
-            ? new Date(now.getFullYear() - 3, now.getMonth(), now.getDate())
+            ? new Date(anchor.getFullYear() - 3, anchor.getMonth(), anchor.getDate())
             : rangeFilter === "5y"
-              ? new Date(now.getFullYear() - 5, now.getMonth(), now.getDate())
+              ? new Date(anchor.getFullYear() - 5, anchor.getMonth(), anchor.getDate())
               : null;
 
     const subset = cutoff
