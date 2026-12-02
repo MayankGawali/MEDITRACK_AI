@@ -514,6 +514,140 @@ export const LAYER_GROUPS: Array<{
   },
 ];
 
+import type { ReportDetail } from "@/lib/types";
+
+export interface ReportSimulationProfile {
+  mode: VisualizationModeId;
+  layers: LayerSelectionMap;
+  settings: StudioVisualSettings;
+  focusLayer: BloodLayerKey;
+  summaryLabel: string;
+  highlights: string[];
+}
+
+const FLAGGED = new Set(["CRITICAL", "HIGH", "LOW", "BORDERLINE"]);
+
+/**
+ * Derive an educational 3D blood simulation profile from the active laboratory report.
+ * Affects visual appearance only (cell/particle prominence and active layers).
+ */
+export function computeReportSimulationProfile(
+  report: ReportDetail | null
+): ReportSimulationProfile {
+  if (!report || !report.readings || report.readings.length === 0) {
+    return {
+      mode: "normal",
+      layers: { ...DEFAULT_LAYERS },
+      settings: { ...DEFAULT_VISUAL_SETTINGS },
+      focusLayer: "rbc",
+      summaryLabel: "Default Educational Bloodstream",
+      highlights: ["Upload or select a lab report to adapt 3D cell & particle prominence"],
+    };
+  }
+
+  const byKey = new Map(report.readings.map((r) => [r.canonical_name, r]));
+  const layers: LayerSelectionMap = { ...DEFAULT_LAYERS };
+  const settings: StudioVisualSettings = { ...DEFAULT_VISUAL_SETTINGS };
+  const highlights: string[] = [];
+  let mode: VisualizationModeId = "normal";
+  let focusLayer: BloodLayerKey = "rbc";
+
+  const hb = byKey.get("hemoglobin");
+  const rbc = byKey.get("rbc");
+  const pcv = byKey.get("pcv");
+  const wbc = byKey.get("wbc");
+  const platelets = byKey.get("platelets");
+  const ldl = byKey.get("ldl");
+  const chol = byKey.get("total_cholesterol");
+  const trig = byKey.get("triglycerides");
+  const glucose = byKey.get("fasting_glucose");
+  const hba1c = byKey.get("hba1c");
+
+  const lowOxygenCarrier =
+    (hb && (hb.status === "LOW" || hb.status === "CRITICAL")) ||
+    (rbc && (rbc.status === "LOW" || rbc.status === "CRITICAL")) ||
+    (pcv && (pcv.status === "LOW" || pcv.status === "CRITICAL"));
+
+  const highImmune =
+    wbc && (wbc.status === "HIGH" || wbc.status === "CRITICAL" || wbc.status === "BORDERLINE");
+
+  const highLipid =
+    (ldl && FLAGGED.has(ldl.status)) ||
+    (chol && FLAGGED.has(chol.status)) ||
+    (trig && FLAGGED.has(trig.status));
+
+  const highGlycemic =
+    (glucose && FLAGGED.has(glucose.status)) ||
+    (hba1c && FLAGGED.has(hba1c.status));
+
+  const plateletFlagged = platelets && FLAGGED.has(platelets.status);
+
+  if (lowOxygenCarrier) {
+    mode = "anemia";
+    layers.reticulocyte = true;
+    layers.oxygen_transport = true;
+    settings.cellDensity = 0.65;
+    settings.scale = 0.92;
+    focusLayer = "rbc";
+    highlights.push("Sparser RBC density & O2 context (Low Hemoglobin/RBC/PCV)");
+  }
+
+  if (highLipid) {
+    if (mode === "normal") mode = "lipid";
+    layers.lipoproteins = true;
+    layers.plasma = true;
+    layers.nutrients = true;
+    settings.particleDensity = Math.max(settings.particleDensity, 1.35);
+    if (!lowOxygenCarrier) focusLayer = "lipoproteins";
+    highlights.push("Elevated lipoprotein prominence (Cholesterol/LDL/TG)");
+  }
+
+  if (highImmune) {
+    if (mode === "normal") mode = "immune";
+    layers.neutrophil = true;
+    layers.lymphocyte = true;
+    layers.monocyte = true;
+    layers.antibodies = true;
+    settings.cellDensity = Math.max(settings.cellDensity, 1.15);
+    if (!lowOxygenCarrier && !highLipid) focusLayer = "neutrophil";
+    highlights.push("Expanded leukocyte & antibody layers (WBC signal)");
+  }
+
+  if (plateletFlagged) {
+    if (mode === "normal") mode = "clotting";
+    layers.platelet = true;
+    if (platelets.status === "HIGH" || platelets.status === "CRITICAL") {
+      layers.clotting = true;
+    }
+    if (focusLayer === "rbc" && !lowOxygenCarrier) focusLayer = "platelet";
+    highlights.push("Platelet layer emphasized (Platelet count flagged)");
+  }
+
+  if (highGlycemic) {
+    layers.nutrients = true;
+    layers.electrolytes = true;
+    settings.particleDensity = Math.max(settings.particleDensity, 1.25);
+    if (focusLayer === "rbc" && !lowOxygenCarrier && !highLipid) focusLayer = "nutrients";
+    highlights.push("Increased plasma solute particles (HbA1c/Glucose)");
+  }
+
+  // Also ensure layers matching any present normal readings are visible if useful
+  if (hb || rbc) layers.rbc = true;
+  if (ldl || chol || trig) layers.lipoproteins = true;
+  if (platelets) layers.platelet = true;
+
+  const summaryLabel =
+    highlights.length > 0
+      ? `Synced to ${report.report_date} · ${VISUALIZATION_MODES[mode].label}`
+      : `Synced to ${report.report_date} · Balanced Bloodstream`;
+
+  if (highlights.length === 0) {
+    highlights.push("All mapped hematologic & lipid markers within reference range");
+  }
+
+  return { mode, layers, settings, focusLayer, summaryLabel, highlights };
+}
+
 export const CLOT_STAGES = [
   {
     stage: 1,

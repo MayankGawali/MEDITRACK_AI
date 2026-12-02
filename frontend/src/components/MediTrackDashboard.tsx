@@ -545,6 +545,7 @@ export function MediTrackDashboard() {
 
           {activeTab === "studio3d" && (
             <BiologicalStudio3D
+              key={activeReport?.report_id ?? "no-report"}
               activeReport={activeReport}
               onNavigate={navigateTo}
             />
