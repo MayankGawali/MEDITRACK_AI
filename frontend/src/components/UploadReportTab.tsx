@@ -6,6 +6,7 @@ import {
   ArrowRight,
   CalendarClock,
   CheckCircle2,
+  Cpu,
   FileText,
   RefreshCw,
   ShieldCheck,
@@ -13,9 +14,12 @@ import {
   Upload,
 } from "lucide-react";
 import {
+  DEFAULT_AI_MODELS,
+  fetchAiModels,
   fetchLlmHealth,
   updateReportMetadata,
   uploadReport,
+  type AiModelOption,
 } from "@/lib/api";
 import type { LlmHealthStatus, ReportDetail } from "@/lib/types";
 import { EditorialHeader } from "./ui/DesignSystem";
@@ -59,12 +63,19 @@ export function UploadReportTab({
   const [isUploading, setIsUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [llmHealth, setLlmHealth] = useState<LlmHealthStatus | null>(null);
+  const [availableModels, setAvailableModels] = useState<AiModelOption[]>(DEFAULT_AI_MODELS);
+  const [selectedModel, setSelectedModel] = useState<string>("auto");
 
   useEffect(() => {
     let cancelled = false;
     fetchLlmHealth()
       .then((status) => {
         if (!cancelled) setLlmHealth(status);
+      })
+      .catch(() => {});
+    fetchAiModels()
+      .then((models) => {
+        if (!cancelled && models.length > 0) setAvailableModels(models);
       })
       .catch(() => {});
     return () => {
@@ -111,30 +122,12 @@ export function UploadReportTab({
       prev.map((q) => (q.id === item.id ? { ...q, status: "processing", error: null } : q))
     );
     try {
-      const formData = new FormData();
-      formData.append("file", item.file);
-      formData.append("consent", "true");
-      formData.append("duplicate_action", duplicateAction);
-
-      const res =
-        duplicateAction === "allow"
-          ? await uploadReport(item.file, true)
-          : await (async () => {
-              const apiMod = await import("@/lib/api");
-              const r = await fetch(`${apiMod.API_BASE_URL}/api/reports/upload`, {
-                method: "POST",
-                body: formData,
-              });
-              if (r.status === 409) {
-                const body = (await r.json()) as { detail?: string };
-                throw new Error(`SKIPPED:${body.detail ?? "Duplicate skipped"}`);
-              }
-              if (!r.ok) {
-                const body = (await r.json().catch(() => ({}))) as { detail?: string; error?: string };
-                throw new Error(body.error || body.detail || `Upload failed (${r.status})`);
-              }
-              return (await r.json()) as ReportDetail;
-            })();
+      const res = await uploadReport(
+        item.file,
+        true,
+        duplicateAction,
+        selectedModel
+      );
 
       setQueue((prev) =>
         prev.map((q) =>
@@ -373,7 +366,11 @@ export function UploadReportTab({
                           </p>
                           <p className="font-mono text-[11px] text-[#6E7F7A]">
                             {formatBytes(item.file.size)}
-                            {rep ? ` · ${rep.lab_name} · ${rep.report_date} (${rep.readings.length} markers)` : ""}
+                            {rep
+                              ? ` · ${rep.lab_name} · ${rep.report_date} (${rep.readings.length} markers)${
+                                  rep.provider_used ? ` · ${rep.provider_used}` : ""
+                                }`
+                              : ""}
                           </p>
                         </div>
                       </div>
@@ -511,51 +508,112 @@ export function UploadReportTab({
             </label>
           </div>
 
-          <div className="rounded-2xl border border-[#D8D4C5] bg-white p-5 text-xs md:col-span-4">
-            <p className="font-semibold text-[#244B43]">Duplicate Report Handling</p>
-            <p className="mt-0.5 text-[11px] text-[#6E7F7A]">
-              Matches by file hash, biomarker fingerprint, or lab + date.
-            </p>
-            <select
-              aria-label="Duplicate handling"
-              value={duplicateAction}
-              onChange={(e) =>
-                setDuplicateAction(e.target.value as "allow" | "skip" | "replace")
-              }
-              className="mt-2.5 w-full rounded-xl border border-[#D8D4C5] bg-[#FAF9F4] px-3 py-2 text-xs font-medium text-[#1A2E29]"
-            >
-              <option value="allow">Keep Both (Preserve All)</option>
-              <option value="skip">Skip Duplicates</option>
-              <option value="replace">Replace Matching Report</option>
-            </select>
+          <div className="rounded-2xl border border-[#D8D4C5] bg-white p-5 text-xs md:col-span-4 space-y-4">
+            <div>
+              <label
+                htmlFor="ai-model-select"
+                className="flex items-center gap-1.5 font-semibold text-[#244B43]"
+              >
+                <Cpu className="h-3.5 w-3.5" />
+                <span>AI Extraction Model</span>
+              </label>
+              <p className="mt-0.5 text-[11px] text-[#6E7F7A]">
+                Auto-falls back through remaining models if the selected model fails.
+              </p>
+              <select
+                id="ai-model-select"
+                aria-label="AI extraction model"
+                value={selectedModel}
+                onChange={(e) => setSelectedModel(e.target.value)}
+                className="mt-2 w-full rounded-xl border border-[#D8D4C5] bg-[#FAF9F4] px-3 py-2 text-xs font-medium text-[#1A2E29]"
+              >
+                {availableModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="border-t border-[#E4E0D3] pt-3">
+              <p className="font-semibold text-[#244B43]">Duplicate Report Handling</p>
+              <p className="mt-0.5 text-[11px] text-[#6E7F7A]">
+                Matches by file hash, biomarker fingerprint, or lab + date.
+              </p>
+              <select
+                aria-label="Duplicate handling"
+                value={duplicateAction}
+                onChange={(e) =>
+                  setDuplicateAction(e.target.value as "allow" | "skip" | "replace")
+                }
+                className="mt-2 w-full rounded-xl border border-[#D8D4C5] bg-[#FAF9F4] px-3 py-2 text-xs font-medium text-[#1A2E29]"
+              >
+                <option value="allow">Keep Both (Preserve All)</option>
+                <option value="skip">Skip Duplicates</option>
+                <option value="replace">Replace Matching Report</option>
+              </select>
+            </div>
           </div>
         </div>
 
         {errorMessage && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-2xl border border-[#B94A48]/40 bg-[#FBEAEA] px-4 py-3 text-sm text-[#9A2F2E]"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#B94A48]/40 bg-[#FBEAEA] px-4 py-3 text-sm text-[#9A2F2E]"
           >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{errorMessage}</span>
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{errorMessage}</span>
+            </div>
+            {failedCount > 0 && !isUploading && (
+              <button
+                type="button"
+                onClick={() =>
+                  void runBatchUpload(
+                    queue.filter((q) => q.status === "failed" && !q.validationWarning)
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#B94A48]/40 bg-white px-3 py-1 text-xs font-semibold text-[#9A2F2E] hover:bg-[#F3F0E5]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Retry Failed</span>
+              </button>
+            )}
           </div>
         )}
 
         <div className="flex flex-col items-center justify-center gap-2.5 pt-2 text-center">
-          <button
-            type="submit"
-            disabled={pendingCount === 0 || !consent || isUploading}
-            className="inline-flex items-center gap-2 rounded-full bg-[#244B43] px-7 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1A3832] disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <span>
-              {isUploading
-                ? "Analyzing Reports…"
-                : pendingCount > 1
-                  ? `Analyze ${pendingCount} Lab Reports`
-                  : "Analyze Lab Report"}
-            </span>
-            <ArrowRight className="h-4 w-4" />
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="submit"
+              disabled={pendingCount === 0 || !consent || isUploading}
+              className="inline-flex items-center gap-2 rounded-full bg-[#244B43] px-7 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1A3832] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <span>
+                {isUploading
+                  ? "Analyzing Reports…"
+                  : pendingCount > 1
+                    ? `Analyze ${pendingCount} Lab Reports`
+                    : "Analyze Lab Report"}
+              </span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+
+            {failedCount > 0 && !isUploading && (
+              <button
+                type="button"
+                onClick={() =>
+                  void runBatchUpload(
+                    queue.filter((q) => q.status === "failed" && !q.validationWarning)
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#B94A48]/40 bg-[#FBEAEA] px-5 py-2.5 text-sm font-semibold text-[#9A2F2E] hover:bg-[#F5DADA]"
+              >
+                <RefreshCw className="h-4 w-4" />
+                <span>Retry Failed ({failedCount})</span>
+              </button>
+            )}
+          </div>
           <p className="text-xs text-[#6E7F7A]">
             Educational use only — never a medical diagnosis.
           </p>

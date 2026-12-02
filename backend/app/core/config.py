@@ -32,6 +32,21 @@ GEMINI_EXPLANATION_MODEL: str = (
     os.getenv("GEMINI_EXPLANATION_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
 )
 
+APINEX_BASE_URL: str = (
+    os.getenv("APINEX_BASE_URL", "https://api.apinex.bond/v1").strip().rstrip("/")
+    or "https://api.apinex.bond/v1"
+)
+
+APINEX_MODELS: tuple[str, ...] = (
+    "free/gemini-4-hydrogen",
+    "free/glm-5.3",
+    "free/glm-5.3-flashx",
+    "free/gpt-6-luna",
+    "free/deepseek-v4-flash-0731",
+    "free/deepseek-v4-pro-0813",
+    "free/deepseek-v4.1-flash",
+)
+
 ALLOWED_EXTENSIONS = frozenset({".pdf", ".jpg", ".jpeg", ".png"})
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_SCAN_PAGES = 5
@@ -47,6 +62,7 @@ KEY_PLACEHOLDERS = frozenset({
     "your_key_here",
     "your_groq_key_here",
     "your_gemini_key_here",
+    "your_apinex_key_here",
     "your_openrouter_key_here",
 })
 
@@ -65,6 +81,17 @@ def is_gemini_key_configured() -> bool:
 def get_gemini_api_key() -> str:
     """Return the configured GEMINI_API_KEY from environment."""
     return os.getenv("GEMINI_API_KEY", "").strip()
+
+
+def is_apinex_key_configured() -> bool:
+    """Return True when APINEX_API_KEY holds a non-placeholder value."""
+    val = os.getenv("APINEX_API_KEY", "").strip()
+    return bool(val) and val.lower() not in KEY_PLACEHOLDERS
+
+
+def get_apinex_api_key() -> str:
+    """Return the configured APINEX_API_KEY from environment."""
+    return os.getenv("APINEX_API_KEY", "").strip()
 
 
 def get_upload_dir() -> Path:

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, BarChart3, Download, ImageDown, RotateCcw, TrendingUp } from "lucide-react";
+import { AlertTriangle, BarChart3, Download, ImageDown, RefreshCw, RotateCcw, TrendingUp } from "lucide-react";
 import {
   Area,
   Brush,
@@ -31,7 +31,16 @@ import {
 } from "./ui/DesignSystem";
 
 interface ChartDatum extends TrendPoint {
+  timestamp: number;
   ref_range: [number, number] | null;
+}
+
+function formatTimelineTick(ts: number): string {
+  if (!Number.isFinite(ts)) return "";
+  const d = new Date(ts);
+  const mon = d.toLocaleString("en-US", { month: "short" });
+  const yr = String(d.getFullYear()).slice(-2);
+  return `${mon} '${yr}`;
 }
 
 const DOT_COLOR_MAP: Record<BiomarkerStatus, string> = {
@@ -115,7 +124,8 @@ export function TrendTrackerTab({
   const [trend, setTrend] = useState<TrendResponse | null>(null);
   const [relationships, setRelationships] =
     useState<RelationshipsResponse | null>(null);
-  const [rangeFilter, setRangeFilter] = useState<"all" | "1y" | "6m">("all");
+  const [rangeFilter, setRangeFilter] = useState<"all" | "5y" | "3y" | "1y" | "6m">("all");
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [chartType, setChartType] = useState<"band_line" | "line" | "area">("band_line");
   const [showRefBand, setShowRefBand] = useState(true);
   const [startDate, setStartDate] = useState("");
@@ -152,7 +162,7 @@ export function TrendTrackerTab({
     return () => {
       cancelled = true;
     };
-  }, [selectedBiomarker, refreshVersion]);
+  }, [selectedBiomarker, refreshVersion, reloadNonce]);
 
   const chartData = useMemo<ChartDatum[]>(() => {
     const pts = trend?.points ?? [];
@@ -163,7 +173,11 @@ export function TrendTrackerTab({
         ? new Date(now.getFullYear(), now.getMonth() - 6, now.getDate())
         : rangeFilter === "1y"
           ? new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
-          : null;
+          : rangeFilter === "3y"
+            ? new Date(now.getFullYear() - 3, now.getMonth(), now.getDate())
+            : rangeFilter === "5y"
+              ? new Date(now.getFullYear() - 5, now.getMonth(), now.getDate())
+              : null;
     let subset = cutoff
       ? pts.filter((p) => new Date(p.report_date) >= cutoff)
       : pts;
@@ -174,17 +188,23 @@ export function TrendTrackerTab({
       ...subset.flatMap((p) => [p.value, p.ref_max ?? 0, p.ref_min ?? 0]),
       1
     );
-    return subset.map((p) => {
-      let ref_range: [number, number] | null = null;
-      if (p.ref_min !== null && p.ref_max !== null) {
-        ref_range = [p.ref_min, p.ref_max];
-      } else if (p.ref_min === null && p.ref_max !== null) {
-        ref_range = [0, p.ref_max];
-      } else if (p.ref_min !== null && p.ref_max === null) {
-        ref_range = [p.ref_min, Math.max(maxVal * 1.15, p.ref_min * 1.35)];
-      }
-      return { ...p, ref_range };
-    });
+    return subset
+      .map((p) => {
+        let ref_range: [number, number] | null = null;
+        if (p.ref_min !== null && p.ref_max !== null) {
+          ref_range = [p.ref_min, p.ref_max];
+        } else if (p.ref_min === null && p.ref_max !== null) {
+          ref_range = [0, p.ref_max];
+        } else if (p.ref_min !== null && p.ref_max === null) {
+          ref_range = [p.ref_min, Math.max(maxVal * 1.15, p.ref_min * 1.35)];
+        }
+        return {
+          ...p,
+          timestamp: new Date(p.report_date).getTime(),
+          ref_range,
+        };
+      })
+      .sort((a, b) => a.timestamp - b.timestamp);
   }, [trend, rangeFilter, startDate, endDate]);
 
   function exportTrendCsv() {
@@ -273,7 +293,7 @@ export function TrendTrackerTab({
               ))}
             </select>
             <div className="flex rounded-xl border border-[#D8D4C5] bg-white p-0.5 text-xs">
-              {(["all", "1y", "6m"] as const).map((rf) => (
+              {(["all", "5y", "3y", "1y", "6m"] as const).map((rf) => (
                 <button
                   key={rf}
                   type="button"
@@ -284,7 +304,7 @@ export function TrendTrackerTab({
                       : "text-[#4A5D58]"
                   }`}
                 >
-                  {rf}
+                  {rf === "all" ? "ALL (Full)" : rf}
                 </button>
               ))}
             </div>
@@ -295,9 +315,23 @@ export function TrendTrackerTab({
       {isLoading ? (
         <div className="h-72 animate-pulse rounded-2xl border border-[#D8D4C5] bg-white" />
       ) : errorMessage ? (
-        <div className="rounded-2xl border border-[#B94A48]/40 bg-[#FBEAEA] p-4 text-sm text-[#9A2F2E]">
-          <AlertTriangle className="mr-2 inline h-4 w-4" />
-          {errorMessage}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#B94A48]/40 bg-[#FBEAEA] p-4 text-sm text-[#9A2F2E]">
+          <span>
+            <AlertTriangle className="mr-2 inline h-4 w-4" />
+            {errorMessage}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setIsLoading(true);
+              setErrorMessage(null);
+              setReloadNonce((n) => n + 1);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#B94A48]/40 bg-white px-3 py-1 text-xs font-semibold text-[#9A2F2E] hover:bg-[#F3F0E5]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry</span>
+          </button>
         </div>
       ) : chartData.length === 0 ? (
         <div className="med-card rounded-2xl p-10 text-center">
@@ -438,8 +472,13 @@ export function TrendTrackerTab({
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} />
                   <XAxis
-                    dataKey="report_date"
-                    tick={{ fill: "#4A5D58", fontSize: 12 }}
+                    dataKey="timestamp"
+                    type="number"
+                    scale="time"
+                    domain={["dataMin", "dataMax"]}
+                    tickFormatter={formatTimelineTick}
+                    tick={{ fill: "#4A5D58", fontSize: 11 }}
+                    minTickGap={28}
                   />
                   <YAxis tick={{ fill: "#4A5D58", fontSize: 12 }} />
                   <Tooltip

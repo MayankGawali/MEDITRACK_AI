@@ -97,13 +97,50 @@ async function requestJson<T>(
   return (await response.json()) as T;
 }
 
+export interface AiModelOption {
+  id: string;
+  label: string;
+  provider: string;
+  configured: boolean;
+}
+
+export const DEFAULT_AI_MODELS: AiModelOption[] = [
+  { id: "auto", label: "Auto (Automatic Fallback Chain)", provider: "auto", configured: true },
+  { id: "free/gemini-4-hydrogen", label: "free/gemini-4-hydrogen", provider: "apinex", configured: true },
+  { id: "free/glm-5.3", label: "free/glm-5.3", provider: "apinex", configured: true },
+  { id: "free/glm-5.3-flashx", label: "free/glm-5.3-flashx", provider: "apinex", configured: true },
+  { id: "free/gpt-6-luna", label: "free/gpt-6-luna", provider: "apinex", configured: true },
+  { id: "free/deepseek-v4-flash-0731", label: "free/deepseek-v4-flash-0731", provider: "apinex", configured: true },
+  { id: "free/deepseek-v4-pro-0813", label: "free/deepseek-v4-pro-0813", provider: "apinex", configured: true },
+  { id: "free/deepseek-v4.1-flash", label: "free/deepseek-v4.1-flash", provider: "apinex", configured: true },
+  { id: "gemini-3.8-flash", label: "gemini-3.8-flash (Gemini)", provider: "gemini", configured: true },
+];
+
+export async function fetchAiModels(signal?: AbortSignal): Promise<AiModelOption[]> {
+  try {
+    const res = await requestJson<{ models?: AiModelOption[] }>(
+      `${API_BASE_URL}/api/ai/models`,
+      { cache: "no-store", signal }
+    );
+    return res.models && res.models.length > 0 ? res.models : DEFAULT_AI_MODELS;
+  } catch {
+    return DEFAULT_AI_MODELS;
+  }
+}
+
 export async function uploadReport(
   file: File,
-  consent: boolean
+  consent: boolean,
+  duplicateAction: "allow" | "skip" | "replace" = "allow",
+  model?: string
 ): Promise<ReportDetail> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("consent", consent ? "true" : "false");
+  formData.append("duplicate_action", duplicateAction);
+  if (model && model.trim()) {
+    formData.append("model", model.trim());
+  }
   return requestJson<ReportDetail>(
     `${API_BASE_URL}/api/reports/upload`,
     { method: "POST", body: formData },

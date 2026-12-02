@@ -24,6 +24,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     upload_dir.mkdir(parents=True, exist_ok=True)
 
     monkeypatch.setenv("MOCK_AI", "true")
+    monkeypatch.delenv("APINEX_API_KEY", raising=False)
     monkeypatch.setenv("UPLOAD_DIR", str(upload_dir))
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path}")
 

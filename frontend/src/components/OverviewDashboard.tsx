@@ -67,7 +67,7 @@ export function OverviewDashboard({
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [llmHealth, setLlmHealth] = useState<LlmHealthStatus | null>(null);
   const [selectedMarker, setSelectedMarker] = useState("hemoglobin");
-  const [rangeFilter, setRangeFilter] = useState<"all" | "1y" | "6m">("all");
+  const [rangeFilter, setRangeFilter] = useState<"all" | "5y" | "3y" | "1y" | "6m">("all");
   const [trend, setTrend] = useState<TrendResponse | null>(null);
   const [question, setQuestion] = useState("");
   const [aiConsent, setAiConsent] = useState(false);
@@ -102,7 +102,11 @@ export function OverviewDashboard({
         ? new Date(now.getFullYear(), now.getMonth() - 6, now.getDate())
         : rangeFilter === "1y"
           ? new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
-          : null;
+          : rangeFilter === "3y"
+            ? new Date(now.getFullYear() - 3, now.getMonth(), now.getDate())
+            : rangeFilter === "5y"
+              ? new Date(now.getFullYear() - 5, now.getMonth(), now.getDate())
+              : null;
 
     const subset = cutoff
       ? pts.filter((p) => new Date(p.report_date) >= cutoff)
@@ -112,12 +116,14 @@ export function OverviewDashboard({
       1
     );
 
-    return subset.map((p) => ({
-      ...p,
-      ref_range:
-        p.ref_min !== null && p.ref_max !== null
-          ? ([p.ref_min, p.ref_max] as [number, number])
-          : p.ref_min === null && p.ref_max !== null
+    return subset
+      .map((p) => ({
+        ...p,
+        timestamp: new Date(p.report_date).getTime(),
+        ref_range:
+          p.ref_min !== null && p.ref_max !== null
+            ? ([p.ref_min, p.ref_max] as [number, number])
+            : p.ref_min === null && p.ref_max !== null
             ? ([0, p.ref_max] as [number, number])
             : p.ref_min !== null && p.ref_max === null
               ? ([p.ref_min, Math.max(maxVal * 1.15, p.ref_min * 1.35)] as [
@@ -125,7 +131,8 @@ export function OverviewDashboard({
                   number,
                 ])
               : null,
-    }));
+      }))
+      .sort((a, b) => a.timestamp - b.timestamp);
   }, [trend, rangeFilter]);
 
   const panelChartData = useMemo(() => {
@@ -367,7 +374,7 @@ export function OverviewDashboard({
                 ))}
               </select>
               <div className="flex rounded-lg border border-[#D8D4C5] bg-[#FAF9F4] p-0.5 text-[11px]">
-                {(["all", "1y", "6m"] as const).map((rf) => (
+                {(["all", "5y", "3y", "1y", "6m"] as const).map((rf) => (
                   <button
                     key={rf}
                     type="button"
@@ -394,11 +401,25 @@ export function OverviewDashboard({
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} />
                   <XAxis
-                    dataKey="report_date"
+                    dataKey="timestamp"
+                    type="number"
+                    scale="time"
+                    domain={["dataMin", "dataMax"]}
+                    tickFormatter={(ts: number) => {
+                      const d = new Date(ts);
+                      return `${d.toLocaleString("en-US", { month: "short" })} '${String(d.getFullYear()).slice(-2)}`;
+                    }}
                     tick={{ fill: "#4A5D58", fontSize: 11 }}
+                    minTickGap={26}
                   />
                   <YAxis tick={{ fill: "#4A5D58", fontSize: 11 }} />
                   <Tooltip
+                    labelFormatter={(ts) => {
+                      const d = new Date(Number(ts));
+                      return Number.isNaN(d.getTime())
+                        ? String(ts)
+                        : d.toISOString().slice(0, 10);
+                    }}
                     contentStyle={{
                       backgroundColor: "#FFFFFF",
                       borderColor: "#D8D4C5",

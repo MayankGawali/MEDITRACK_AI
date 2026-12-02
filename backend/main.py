@@ -14,6 +14,7 @@ from ai_extractor import (
     AllProvidersFailedError,
     ExtractionInputError,
     ExtractionProviderError,
+    get_available_models,
     llm_health_status,
     process_uploaded_report,
 )
@@ -520,6 +521,12 @@ def get_llm_health() -> dict[str, bool]:
     return llm_health_status()
 
 
+@app.get("/api/ai/models")
+def list_ai_models() -> dict[str, list[dict]]:
+    """Return selectable AI models for report extraction and automatic fallback."""
+    return {"models": get_available_models()}
+
+
 async def _read_upload_bounded(file: UploadFile) -> bytes:
     """Read upload stream cleanly while capping memory usage just above MAX_FILE_SIZE_BYTES."""
     chunks: list[bytes] = []
@@ -551,6 +558,7 @@ async def upload_report(
     file: UploadFile = File(...),
     consent: bool = Form(...),
     duplicate_action: str = Form("allow"),
+    model: str | None = Form(None),
     db: Session = Depends(get_db),
 ) -> ReportDetailOut:
     """Upload, scrub, extract, deterministically score, and persist a lab report."""
@@ -566,6 +574,7 @@ async def upload_report(
             filename=file.filename,
             file_bytes=file_bytes,
             consent=consent,
+            selected_model=model,
         )
     except ExtractionInputError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -590,6 +599,7 @@ async def batch_upload_reports(
     files: list[UploadFile] = File(...),
     consent: bool = Form(...),
     duplicate_action: str = Form("allow"),
+    model: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
     """Upload and process multiple reports independently with partial-success support."""
@@ -612,6 +622,7 @@ async def batch_upload_reports(
                 filename=fname,
                 file_bytes=file_bytes,
                 consent=consent,
+                selected_model=model,
             )
             report, dup = persist_processed_report(
                 db,
