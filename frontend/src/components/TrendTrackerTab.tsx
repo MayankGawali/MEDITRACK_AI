@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, BarChart3, TrendingUp } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, BarChart3, Download, ImageDown, RotateCcw, TrendingUp } from "lucide-react";
 import {
   Area,
+  Brush,
   CartesianGrid,
   ComposedChart,
   Line,
@@ -115,6 +116,12 @@ export function TrendTrackerTab({
   const [relationships, setRelationships] =
     useState<RelationshipsResponse | null>(null);
   const [rangeFilter, setRangeFilter] = useState<"all" | "1y" | "6m">("all");
+  const [chartType, setChartType] = useState<"band_line" | "line" | "area">("band_line");
+  const [showRefBand, setShowRefBand] = useState(true);
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [brushKey, setBrushKey] = useState(0);
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -157,9 +164,11 @@ export function TrendTrackerTab({
         : rangeFilter === "1y"
           ? new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
           : null;
-    const subset = cutoff
+    let subset = cutoff
       ? pts.filter((p) => new Date(p.report_date) >= cutoff)
       : pts;
+    if (startDate) subset = subset.filter((p) => p.report_date >= startDate);
+    if (endDate) subset = subset.filter((p) => p.report_date <= endDate);
 
     const maxVal = Math.max(
       ...subset.flatMap((p) => [p.value, p.ref_max ?? 0, p.ref_min ?? 0]),
@@ -176,7 +185,60 @@ export function TrendTrackerTab({
       }
       return { ...p, ref_range };
     });
-  }, [trend, rangeFilter]);
+  }, [trend, rangeFilter, startDate, endDate]);
+
+  function exportTrendCsv() {
+    if (!chartData.length) return;
+    const headers = ["Date", "Laboratory", "Value", "Unit", "Ref Min", "Ref Max", "Status"];
+    const rows = chartData.map((p) =>
+      [
+        p.report_date,
+        `"${p.lab_name}"`,
+        p.value,
+        `"${trend?.unit ?? ""}"`,
+        p.ref_min ?? "",
+        p.ref_max ?? "",
+        p.status,
+      ].join(",")
+    );
+    const blob = new Blob([[headers.join(","), ...rows].join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `meditrack_trend_${selectedBiomarker}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function exportTrendPng() {
+    const svg = chartContainerRef.current?.querySelector("svg");
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const xml = new XMLSerializer().serializeToString(svg);
+    const svgBlob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+    const svgUrl = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(800, Math.round(rect.width * 2));
+      canvas.height = Math.max(400, Math.round(rect.height * 2));
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#F8F7F0";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const pngUrl = canvas.toDataURL("image/png");
+        const a = document.createElement("a");
+        a.href = pngUrl;
+        a.download = `meditrack_trend_${selectedBiomarker}.png`;
+        a.click();
+      }
+      URL.revokeObjectURL(svgUrl);
+    };
+    img.src = svgUrl;
+  }
 
   const selectedLabel =
     TREND_BIOMARKERS.find((b) => b.canonical_name === selectedBiomarker)?.label ??
@@ -290,7 +352,7 @@ export function TrendTrackerTab({
           </div>
 
           <div className="med-card-outlined rounded-2xl p-6">
-            <div className="mb-4 flex items-center justify-between">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-editorial text-xl font-bold text-[#244B43]">
                   {trend?.display_name ?? selectedLabel} ({trend?.unit})
@@ -300,14 +362,77 @@ export function TrendTrackerTab({
                   laboratory reference interval
                 </p>
               </div>
-              <span className="rounded-full border border-[#D8D4C5] bg-[#FAF9F4] px-3 py-1 text-xs font-medium text-[#4A5D58]">
-                {chartData.length} observation{chartData.length === 1 ? "" : "s"}
-              </span>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  aria-label="Chart type"
+                  value={chartType}
+                  onChange={(e) => setChartType(e.target.value as "band_line" | "line" | "area")}
+                  className="rounded-lg border border-[#D8D4C5] bg-white px-2.5 py-1 text-xs"
+                >
+                  <option value="band_line">Reference Band + Line</option>
+                  <option value="line">Line Chart</option>
+                  <option value="area">Area Chart</option>
+                </select>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#D8D4C5] bg-white px-2.5 py-1 text-xs text-[#4A5D58]">
+                  <input
+                    type="checkbox"
+                    checked={showRefBand}
+                    onChange={(e) => setShowRefBand(e.target.checked)}
+                    className="accent-[#244B43]"
+                  />
+                  <span>Ref Band</span>
+                </label>
+                <input
+                  type="date"
+                  aria-label="Start date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="rounded-lg border border-[#D8D4C5] bg-white px-2 py-1 font-mono text-[11px]"
+                />
+                <input
+                  type="date"
+                  aria-label="End date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="rounded-lg border border-[#D8D4C5] bg-white px-2 py-1 font-mono text-[11px]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate("");
+                    setEndDate("");
+                    setRangeFilter("all");
+                    setBrushKey((k) => k + 1);
+                  }}
+                  title="Reset zoom & dates"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#D8D4C5] bg-white px-2.5 py-1 text-[11px] font-medium text-[#4A5D58] hover:bg-[#F3F0E5]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reset</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={exportTrendPng}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#D8D4C5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#244B43] hover:bg-[#F3F0E5]"
+                >
+                  <ImageDown className="h-3 w-3" />
+                  <span>PNG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={exportTrendCsv}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#D8D4C5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#244B43] hover:bg-[#F3F0E5]"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>CSV</span>
+                </button>
+              </div>
             </div>
 
-            <div className="h-72 w-full">
+            <div ref={chartContainerRef} className="h-80 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart
+                  key={brushKey}
                   data={chartData}
                   margin={{ top: 12, right: 20, left: 4, bottom: 8 }}
                 >
@@ -320,14 +445,26 @@ export function TrendTrackerTab({
                   <Tooltip
                     content={<TrendTooltip unit={trend?.unit ?? ""} />}
                   />
-                  <Area
-                    type="monotone"
-                    dataKey="ref_range"
-                    stroke="none"
-                    fill={CHART_COLORS.band}
-                    fillOpacity={0.3}
-                    connectNulls
-                  />
+                  {showRefBand && chartType === "band_line" && (
+                    <Area
+                      type="monotone"
+                      dataKey="ref_range"
+                      stroke="none"
+                      fill={CHART_COLORS.band}
+                      fillOpacity={0.3}
+                      connectNulls
+                    />
+                  )}
+                  {chartType === "area" && (
+                    <Area
+                      type="monotone"
+                      dataKey="value"
+                      stroke={CHART_COLORS.forest}
+                      fill={CHART_COLORS.band}
+                      fillOpacity={0.45}
+                      strokeWidth={2.5}
+                    />
+                  )}
                   <Line
                     type="monotone"
                     dataKey="value"
@@ -336,6 +473,9 @@ export function TrendTrackerTab({
                     dot={<StatusTrendDot />}
                     activeDot={{ r: 7 }}
                   />
+                  {chartData.length >= 3 && (
+                    <Brush dataKey="report_date" height={20} stroke={CHART_COLORS.teal} />
+                  )}
                 </ComposedChart>
               </ResponsiveContainer>
             </div>

@@ -499,3 +499,132 @@ export const ORGAN_PANELS: readonly string[] = [
   "Vitamins & Hormones",
   "Other / Ratios",
 ];
+
+export interface DetectedDateCandidate {
+  role: string;
+  date: string;
+  raw_text: string;
+}
+
+export interface DuplicateMatch {
+  report_id: number;
+  report_date: string;
+  lab_name: string;
+  report_name: string;
+  match_reason: string;
+}
+
+export interface BatchUploadItemResult {
+  index: number;
+  filename: string;
+  status: "succeeded" | "failed" | "duplicate_skipped";
+  duplicate_match: DuplicateMatch | null;
+  error: string | null;
+  report: (ReportDetail & {
+    collection_date?: string | null;
+    test_date?: string | null;
+    verification_date?: string | null;
+    date_source?: string;
+    date_confidence?: number;
+    requires_date_confirmation?: boolean;
+    detected_dates?: DetectedDateCandidate[];
+    report_name?: string;
+    report_type?: string;
+  }) | null;
+}
+
+export interface BatchUploadResponse {
+  total: number;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  results: BatchUploadItemResult[];
+}
+
+export interface ChronologicalReportEntry {
+  report_id: number;
+  report_name: string;
+  report_type: string;
+  report_date: string;
+  selected_observation_date: string;
+  collection_date: string | null;
+  test_date: string | null;
+  verification_date: string | null;
+  date_source: string;
+  date_confidence: number;
+  requires_date_confirmation: boolean;
+  date_inferred: boolean;
+  detected_dates: DetectedDateCandidate[];
+  lab_name: string;
+  reading_count: number;
+  flagged_count: number;
+  critical_count: number;
+  verification_status: string;
+  quality_score: number;
+  source_type: string;
+}
+
+export interface ChronologicalReportsResponse {
+  summary: {
+    total_reports: number;
+    tracked_biomarkers: number;
+    multi_point_biomarkers: number;
+    earliest_date: string | null;
+    latest_date: string | null;
+    reports_needing_review: number;
+    available_labs: string[];
+    available_years: string[];
+    available_report_types: string[];
+  };
+  reports: ChronologicalReportEntry[];
+}
+
+export interface MultiComparisonResponse {
+  reports: Array<{
+    report_id: number;
+    report_name: string;
+    report_date: string;
+    lab_name: string;
+  }>;
+  rows: Array<{
+    canonical_name: string;
+    display_name: string;
+    panel: string;
+    observations: Array<{
+      report_id: number;
+      report_date: string;
+      lab_name: string;
+      value: number;
+      unit: string;
+      ref_min: number | null;
+      ref_max: number | null;
+      status: BiomarkerStatus;
+    } | null>;
+    abs_delta: number | null;
+    pct_delta: number | null;
+    direction: string;
+    unit_comparable: boolean;
+    ref_range_changed: boolean;
+    missing_in_count: number;
+  }>;
+  disclaimer: string;
+}
+
+export interface MultiSeriesResponse {
+  series: Array<{
+    canonical_name: string;
+    display_name: string;
+    unit: string;
+    panel: string;
+    points: Array<{
+      report_id: number;
+      report_date: string;
+      lab_name: string;
+      value: number;
+      unit: string;
+      ref_min: number | null;
+      ref_max: number | null;
+      status: BiomarkerStatus;
+    }>;
+  }>;
+}

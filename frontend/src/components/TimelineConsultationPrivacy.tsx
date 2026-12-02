@@ -18,18 +18,24 @@ import {
   createReminder,
   createTimelineEvent,
   deleteReminder,
+  deleteReport,
   deleteTimelineEvent,
   fetchBackupJson,
+  fetchChronologicalReports,
   fetchConsultationSummary,
   fetchPrivacyStatus,
   fetchReminders,
   fetchTimeline,
+  getChronologicalCsvUrl,
   restoreBackupJson,
   searchHealthData,
   toggleReminder,
+  updateReportMetadata,
 } from "@/lib/api";
 import {
   TREND_BIOMARKERS,
+  type ChronologicalReportEntry,
+  type ChronologicalReportsResponse,
   type ConsultationSummaryResponse,
   type PrivacyStatusResponse,
   type ReminderItem,
@@ -39,6 +45,7 @@ import {
 } from "@/lib/types";
 import {
   EditorialHeader,
+  PastelKpiCard,
   StatusBadge,
   formatNumericValue,
 } from "./ui/DesignSystem";
@@ -50,9 +57,26 @@ const EVENT_TONE: Record<string, string> = {
   note: "bg-[#E2EEE6] text-[#244B43] border-[#244B43]/25",
 };
 
-export function TimelineRemindersView() {
+export function TimelineRemindersView({
+  onOpenReport,
+}: {
+  onOpenReport?: (reportId: number) => void;
+}) {
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [chrono, setChrono] = useState<ChronologicalReportsResponse | null>(null);
+  const [viewMode, setViewMode] = useState<"timeline" | "table">("timeline");
+  const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
+  const [yearFilter, setYearFilter] = useState("");
+  const [monthFilter, setMonthFilter] = useState("");
+  const [labFilter, setLabFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [bioSearch, setBioSearch] = useState("");
+  const [editingMeta, setEditingMeta] = useState<ChronologicalReportEntry | null>(null);
+  const [editDate, setEditDate] = useState("");
+  const [editLab, setEditLab] = useState("");
+  const [editName, setEditName] = useState("");
   const [filterText, setFilterText] = useState("");
   const [noteTitle, setNoteTitle] = useState("");
   const [noteDate, setNoteDate] = useState(
@@ -67,11 +91,41 @@ export function TimelineRemindersView() {
   function loadAll() {
     fetchTimeline().then(setTimeline).catch(() => {});
     fetchReminders().then(setReminders).catch(() => {});
+    fetchChronologicalReports({
+      sort: sortOrder,
+      year: yearFilter || undefined,
+      month: monthFilter || undefined,
+      lab_name: labFilter || undefined,
+      report_type: typeFilter || undefined,
+      status: statusFilter || undefined,
+      biomarker: bioSearch || undefined,
+    })
+      .then(setChrono)
+      .catch(() => {});
   }
 
   useEffect(() => {
     loadAll();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortOrder, yearFilter, monthFilter, labFilter, typeFilter, statusFilter, bioSearch]);
+
+  async function saveMetadataEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingMeta) return;
+    await updateReportMetadata(editingMeta.report_id, {
+      selected_observation_date: editDate,
+      lab_name: editLab,
+      report_name: editName,
+    });
+    setEditingMeta(null);
+    loadAll();
+  }
+
+  async function removeReport(reportId: number) {
+    if (!window.confirm("Delete this laboratory report and all its extracted readings?")) return;
+    await deleteReport(reportId);
+    loadAll();
+  }
 
   async function addNote(e: React.FormEvent) {
     e.preventDefault();
@@ -109,9 +163,375 @@ export function TimelineRemindersView() {
   return (
     <div className="space-y-6">
       <EditorialHeader
-        title="Health Timeline & Reminders"
-        subtitle="Chronological record of lab uploads, verified corrections, doctor consultations, private notes, and repeat-test reminders."
+        title="Health Timeline & Report History"
+        subtitle="Chronological medical records organized by actual laboratory observation dates, plus private notes and follow-up reminders."
+        actions={
+          <a
+            href={getChronologicalCsvUrl()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#D8D4C5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#244B43] hover:bg-[#F3F0E5]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export History CSV</span>
+          </a>
+        }
       />
+
+      {/* Chronological Overview KPIs */}
+      {chrono && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <PastelKpiCard
+            title="Total Reports"
+            value={chrono.summary.total_reports}
+            subtitle="Chronological vault"
+            icon={<FileSearch className="h-4 w-4" />}
+            tone="mint"
+          />
+          <PastelKpiCard
+            title="Biomarkers"
+            value={chrono.summary.tracked_biomarkers}
+            subtitle={`${chrono.summary.multi_point_biomarkers} multi-visit`}
+            icon={<Sparkles className="h-4 w-4" />}
+            tone="aqua"
+          />
+          <PastelKpiCard
+            title="Earliest Report"
+            value={chrono.summary.earliest_date ?? "—"}
+            subtitle="First observation"
+            icon={<CalendarClock className="h-4 w-4" />}
+            tone="blue"
+          />
+          <PastelKpiCard
+            title="Latest Report"
+            value={chrono.summary.latest_date ?? "—"}
+            subtitle="Most recent test"
+            icon={<CalendarClock className="h-4 w-4" />}
+            tone="sand"
+          />
+          <PastelKpiCard
+            title="Multi-Point"
+            value={chrono.summary.multi_point_biomarkers}
+            subtitle="Trendable analytes"
+            icon={<CheckCircle2 className="h-4 w-4" />}
+            tone="lavender"
+          />
+          <PastelKpiCard
+            title="Needs Review"
+            value={chrono.summary.reports_needing_review}
+            subtitle="Date or data check"
+            icon={<AlertTriangle className="h-4 w-4" />}
+            tone="peach"
+          />
+        </div>
+      )}
+
+      {/* Chronological Report Directory & Filters */}
+      <div className="med-card-outlined space-y-4 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-editorial text-lg font-bold text-[#244B43]">
+              Chronological Laboratory Reports
+            </h2>
+            <p className="text-[11px] text-[#6E7F7A]">
+              Ordered strictly by extracted observation date (not upload timestamp).
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode("timeline")}
+              className={`rounded-full px-3 py-1 font-semibold ${
+                viewMode === "timeline"
+                  ? "bg-[#244B43] text-white"
+                  : "border border-[#D8D4C5] bg-white text-[#4A5D58]"
+              }`}
+            >
+              Timeline View
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              className={`rounded-full px-3 py-1 font-semibold ${
+                viewMode === "table"
+                  ? "bg-[#244B43] text-white"
+                  : "border border-[#D8D4C5] bg-white text-[#4A5D58]"
+              }`}
+            >
+              Compact Table
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+          <select
+            aria-label="Sort order"
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value as "asc" | "desc")}
+            className="rounded-xl border border-[#D8D4C5] bg-[#FAF9F4] px-2.5 py-1.5 text-xs"
+          >
+            <option value="desc">Newest First</option>
+            <option value="asc">Oldest First</option>
+          </select>
+
+          <select
+            aria-label="Filter year"
+            value={yearFilter}
+            onChange={(e) => setYearFilter(e.target.value)}
+            className="rounded-xl border border-[#D8D4C5] bg-[#FAF9F4] px-2.5 py-1.5 text-xs"
+          >
+            <option value="">All Years</option>
+            {(chrono?.summary.available_years ?? []).map((y) => (
+              <option key={y} value={y}>{y}</option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter month"
+            value={monthFilter}
+            onChange={(e) => setMonthFilter(e.target.value)}
+            className="rounded-xl border border-[#D8D4C5] bg-[#FAF9F4] px-2.5 py-1.5 text-xs"
+          >
+            <option value="">All Months</option>
+            {["01","02","03","04","05","06","07","08","09","10","11","12"].map((m) => (
+              <option key={m} value={m}>Month {m}</option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter laboratory"
+            value={labFilter}
+            onChange={(e) => setLabFilter(e.target.value)}
+            className="rounded-xl border border-[#D8D4C5] bg-[#FAF9F4] px-2.5 py-1.5 text-xs"
+          >
+            <option value="">All Labs</option>
+            {(chrono?.summary.available_labs ?? []).map((lab) => (
+              <option key={lab} value={lab}>{lab}</option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter category"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="rounded-xl border border-[#D8D4C5] bg-[#FAF9F4] px-2.5 py-1.5 text-xs"
+          >
+            <option value="">All Categories</option>
+            {(chrono?.summary.available_report_types ?? []).map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-xl border border-[#D8D4C5] bg-[#FAF9F4] px-2.5 py-1.5 text-xs"
+          >
+            <option value="">All Statuses</option>
+            <option value="ATTENTION">Has Flagged</option>
+            <option value="CRITICAL">Has Critical</option>
+            <option value="NEEDS_REVIEW">Needs Date/Review</option>
+          </select>
+
+          <input
+            type="search"
+            value={bioSearch}
+            onChange={(e) => setBioSearch(e.target.value)}
+            placeholder="Filter biomarker…"
+            className="rounded-xl border border-[#D8D4C5] bg-white px-2.5 py-1.5 text-xs"
+          />
+        </div>
+
+        {editingMeta && (
+          <form
+            onSubmit={saveMetadataEdit}
+            className="rounded-2xl border border-[#C4842D]/40 bg-[#E9DFC9]/60 p-4 text-xs space-y-3"
+          >
+            <p className="font-bold text-[#244B43]">
+              Confirm Observation Date & Metadata (Report #{editingMeta.report_id})
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <label className="block">
+                Observation Date
+                <input
+                  type="date"
+                  required
+                  value={editDate}
+                  onChange={(e) => setEditDate(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#D8D4C5] bg-white px-2.5 py-1.5 font-mono"
+                />
+              </label>
+              <label className="block">
+                Laboratory Name
+                <input
+                  type="text"
+                  required
+                  value={editLab}
+                  onChange={(e) => setEditLab(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#D8D4C5] bg-white px-2.5 py-1.5"
+                />
+              </label>
+              <label className="block">
+                Report Name
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#D8D4C5] bg-white px-2.5 py-1.5"
+                />
+              </label>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                className="rounded-full bg-[#244B43] px-4 py-1.5 font-semibold text-white"
+              >
+                Confirm & Save
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingMeta(null)}
+                className="rounded-full border border-[#D8D4C5] bg-white px-4 py-1.5"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
+        {(chrono?.reports ?? []).length === 0 ? (
+          <p className="py-6 text-center text-xs text-[#6E7F7A]">
+            No reports match the active timeline filters.
+          </p>
+        ) : viewMode === "timeline" ? (
+          <div className="relative space-y-3 pl-6 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-px before:bg-[#D8D4C5]">
+            {(chrono?.reports ?? []).map((rep) => (
+              <div
+                key={rep.report_id}
+                className="relative flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4E0D3] bg-[#FAF9F4] p-4 text-xs"
+              >
+                <span className="absolute -left-[1.15rem] top-5 h-3 w-3 rounded-full border-2 border-white bg-[#244B43]" />
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-[#244B43]">
+                      {rep.report_date}
+                    </span>
+                    <span className="rounded-full bg-[#DCEDEA] px-2 py-0.5 text-[10px] font-semibold text-[#244B43]">
+                      {rep.report_type}
+                    </span>
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-[#6E7F7A]">
+                      date: {rep.date_source}
+                    </span>
+                    {rep.requires_date_confirmation && (
+                      <span className="rounded-full bg-[#F7EEDB] px-2 py-0.5 text-[10px] font-semibold text-[#8F5B14]">
+                        Confirm Date
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-semibold text-[#1A2E29]">
+                    {rep.report_name} · {rep.lab_name}
+                  </p>
+                  <p className="text-[11px] text-[#6E7F7A]">
+                    {rep.reading_count} biomarkers · {rep.flagged_count} flagged
+                    {rep.critical_count > 0 ? ` · ${rep.critical_count} critical` : ""}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {onOpenReport && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenReport(rep.report_id)}
+                      className="rounded-full bg-[#244B43] px-3 py-1 text-[11px] font-semibold text-white"
+                    >
+                      Open Report
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMeta(rep);
+                      setEditDate(rep.report_date);
+                      setEditLab(rep.lab_name);
+                      setEditName(rep.report_name);
+                    }}
+                    className="rounded-full border border-[#D8D4C5] bg-white px-3 py-1 text-[11px] font-medium text-[#244B43]"
+                  >
+                    Edit Date/Meta
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void removeReport(rep.report_id)}
+                    className="rounded-lg p-1.5 text-[#6E7F7A] hover:bg-white hover:text-[#B94A48]"
+                    aria-label={`Delete report ${rep.report_id}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-[#E4E0D3]">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#E4E0D3] bg-[#F3F0E5] text-[#4A5D58]">
+                  <th className="px-3 py-2.5">Date</th>
+                  <th className="px-3 py-2.5">Report & Lab</th>
+                  <th className="px-3 py-2.5">Category</th>
+                  <th className="px-3 py-2.5">Markers</th>
+                  <th className="px-3 py-2.5">Flagged</th>
+                  <th className="px-3 py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E4E0D3] bg-white">
+                {(chrono?.reports ?? []).map((rep) => (
+                  <tr key={rep.report_id}>
+                    <td className="px-3 py-2.5 font-mono font-semibold text-[#244B43]">
+                      {rep.report_date}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <p className="font-semibold text-[#1A2E29]">{rep.report_name}</p>
+                      <p className="text-[11px] text-[#6E7F7A]">{rep.lab_name}</p>
+                    </td>
+                    <td className="px-3 py-2.5 text-[#4A5D58]">{rep.report_type}</td>
+                    <td className="px-3 py-2.5 font-mono">{rep.reading_count}</td>
+                    <td className="px-3 py-2.5 font-mono">
+                      {rep.flagged_count}
+                      {rep.critical_count > 0 ? ` (${rep.critical_count} crit)` : ""}
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <div className="inline-flex gap-1.5">
+                        {onOpenReport && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenReport(rep.report_id)}
+                            className="rounded-full bg-[#DCEDEA] px-2.5 py-1 font-semibold text-[#244B43]"
+                          >
+                            Open
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMeta(rep);
+                            setEditDate(rep.report_date);
+                            setEditLab(rep.lab_name);
+                            setEditName(rep.report_name);
+                          }}
+                          className="rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[#4A5D58]"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Vertical Connector Timeline */}

@@ -476,7 +476,10 @@ export function MediTrackDashboard() {
           )}
 
           {activeTab === "upload" && (
-            <UploadReportTab onUploadSuccess={handleUploadSuccess} />
+            <UploadReportTab
+              onUploadSuccess={handleUploadSuccess}
+              onOpenReport={(id) => void handleSelectReport(id)}
+            />
           )}
 
           {activeTab === "breakdown" && (
@@ -530,7 +533,11 @@ export function MediTrackDashboard() {
 
           {activeTab === "compare" && <ComparisonView reports={reports} />}
 
-          {activeTab === "timeline" && <TimelineRemindersView />}
+          {activeTab === "timeline" && (
+            <TimelineRemindersView
+              onOpenReport={(id) => void handleSelectReport(id)}
+            />
+          )}
 
           {activeTab === "assistant" && <AskMediTrackView />}
 

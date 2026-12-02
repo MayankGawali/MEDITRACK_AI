@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import math
@@ -40,11 +41,15 @@ from app.core.config import (
     is_gemini_key_configured,
     is_mock_ai_enabled,
 )
+from app.clinical.date_parser import (
+    parse_single_date_token,
+    resolve_structured_report_dates,
+)
 from app.clinical.intelligence import (
     QualityReport,
     run_report_quality_checks,
 )
-from clinical_engine import FLAGGED_STATUSES, EvaluatedReading, evaluate_reading
+from clinical_engine import FLAGGED_STATUSES, EvaluatedReading, evaluate_reading, get_biomarker_panel
 
 BACKEND_DIR = Path(__file__).resolve().parent
 load_dotenv(BACKEND_DIR / ".env", override=False)
@@ -262,12 +267,25 @@ class ProcessedReportResult:
     quality_score: int = 100
     quality_issues: list[dict[str, Any]] = None  # type: ignore[assignment]
     verification_status: str = "verified"
+    report_name: str = "Laboratory Report"
+    report_type: str = "General Lab Panel"
+    collection_date: str | None = None
+    test_date: str | None = None
+    verification_date: str | None = None
+    date_source: str = "report_date"
+    date_confidence: float = 0.95
+    requires_date_confirmation: bool = False
+    detected_dates: list[dict[str, str]] = None  # type: ignore[assignment]
+    file_hash: str | None = None
+    report_fingerprint: str | None = None
 
     def __post_init__(self) -> None:
         if self.clinical_summary is None:
             self.clinical_summary = []
         if self.quality_issues is None:
             self.quality_issues = []
+        if self.detected_dates is None:
+            self.detected_dates = []
 
 
 def is_mock_ai_enabled() -> bool:
@@ -376,32 +394,19 @@ def _parse_single_date_token(candidate: str) -> str | None:
     return None
 
 
+def _parse_single_date_token(token: str) -> str | None:
+    """Delegate date token parsing to the structured clinical date parser."""
+    return parse_single_date_token(token)
+
+
 def extract_date_from_text(text: str) -> str | None:
-    """Find and normalize the first valid report date from report text."""
+    """Find and normalize the best clinical observation date from report text."""
     if not text:
         return None
-
-    date_pattern = (
-        r"(?:\d{4}-\d{2}-\d{2}"
-        r"|\d{1,2}[-/]\d{1,2}[-/]\d{4}"
-        r"|\d{1,2}[-\s][A-Za-z]{3,9}[-\s]\d{4})"
-    )
-    # Prioritize explicitly labeled report/sample dates before general date tokens.
-    labeled_re = re.compile(
-        rf"(?:report\s*date|sample\s*date|collected\s*(?:on|date)|tested\s*(?:on|date)|date)\s*[:\-]?\s*({date_pattern})",
-        re.IGNORECASE,
-    )
-    for match in labeled_re.finditer(text):
-        normalized = _parse_single_date_token(match.group(1))
-        if normalized:
-            return normalized
-
-    for match in re.finditer(date_pattern, text):
-        normalized = _parse_single_date_token(match.group(0))
-        if normalized:
-            return normalized
-
-    return None
+    res = resolve_structured_report_dates(None, text, None)
+    if res.date_source == "upload_fallback":
+        return None
+    return res.selected_observation_date
 
 
 def resolve_report_date(
@@ -410,27 +415,34 @@ def resolve_report_date(
     original_filename: str | None,
     today: date | None = None,
 ) -> tuple[str, bool]:
-    """
-    Resolve ISO YYYY-MM-DD date with fallback chain:
-      1. Report header date -> date_inferred = False
-      2. YYYY-MM-DD in filename -> date_inferred = False
-      3. Today's upload date -> date_inferred = True
-    """
-    for candidate in (extracted_date, extract_date_from_text(redacted_text)):
-        if candidate:
-            parsed = _parse_single_date_token(candidate) or extract_date_from_text(candidate)
-            if parsed:
-                return parsed, False
+    """Resolve ISO YYYY-MM-DD observation date and whether it was inferred."""
+    res = resolve_structured_report_dates(extracted_date, redacted_text, original_filename, today=today)
+    return res.selected_observation_date, res.date_inferred
 
-    if original_filename:
-        fname_match = re.search(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)", original_filename)
-        if fname_match:
-            parsed = _parse_single_date_token(fname_match.group(1))
-            if parsed:
-                return parsed, False
 
-    fallback_date = (today or date.today()).isoformat()
-    return fallback_date, True
+def _derive_report_type(readings: list[EvaluatedReading]) -> str:
+    """Derive human-readable report category from evaluated organ panels."""
+    panels: list[str] = []
+    for r in readings:
+        panel = get_biomarker_panel(r.canonical_name)
+        if panel != "Other / Ratios" and panel not in panels:
+            panels.append(panel)
+    if not panels:
+        return "General Lab Panel"
+    if len(panels) >= 3:
+        return "Comprehensive Health Panel"
+    return " & ".join(panels[:2])
+
+
+def _compute_report_fingerprint(
+    lab_name: str, report_date: str, readings: list[EvaluatedReading]
+) -> str:
+    """Compute a deterministic content fingerprint for duplicate report detection."""
+    parts = sorted(
+        f"{r.canonical_name}:{round(r.value, 4)}:{r.unit}" for r in readings
+    )
+    payload = f"{lab_name.strip().lower()}|{report_date}|{'|'.join(parts)}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def crop_image_header(image_bytes: bytes, filetype: str) -> bytes:
@@ -970,12 +982,15 @@ def process_uploaded_report(
             else:
                 extracted, provider_used = _extract_with_llm_images([cropped_image])
 
-        report_date, date_inferred = resolve_report_date(
+        structured_dates = resolve_structured_report_dates(
             extracted_date=extracted.report_date,
             redacted_text=redacted_text,
             original_filename=filename,
         )
+        report_date = structured_dates.selected_observation_date
+        date_inferred = structured_dates.date_inferred
         lab_name = (extracted.lab_name or "").strip() or "Unknown Lab"
+        file_hash = hashlib.sha256(file_bytes).hexdigest()
 
         evaluated_list: list[EvaluatedReading] = []
         for item in extracted.readings:
@@ -1039,6 +1054,10 @@ def process_uploaded_report(
                 )
             )
 
+        report_type = _derive_report_type(evaluated_list)
+        report_name = Path(filename).stem.replace("_", " ").replace("-", " ").strip().title() or report_type
+        report_fingerprint = _compute_report_fingerprint(lab_name, report_date, evaluated_list)
+
         return ProcessedReportResult(
             stored_filename=stored_filename,
             report_date=report_date,
@@ -1052,7 +1071,25 @@ def process_uploaded_report(
             source_type=source_type,
             quality_score=quality_report.quality_score,
             quality_issues=serialized_issues,
-            verification_status="needs_review" if quality_report.needs_review else "verified",
+            verification_status=(
+                "needs_review"
+                if (quality_report.needs_review or structured_dates.requires_date_confirmation)
+                else "verified"
+            ),
+            report_name=report_name,
+            report_type=report_type,
+            collection_date=structured_dates.collection_date,
+            test_date=structured_dates.test_date,
+            verification_date=structured_dates.verification_date,
+            date_source=structured_dates.date_source,
+            date_confidence=structured_dates.date_confidence,
+            requires_date_confirmation=structured_dates.requires_date_confirmation,
+            detected_dates=[
+                {"role": d.role, "date": d.date, "raw_text": d.raw_text}
+                for d in structured_dates.detected_dates
+            ],
+            file_hash=file_hash,
+            report_fingerprint=report_fingerprint,
         )
     finally:
         # Never allow uploaded sensitive medical documents to linger on disk.

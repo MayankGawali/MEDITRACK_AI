@@ -42,6 +42,15 @@ from app.services.intelligence_service import (
     toggle_favorite_biomarker,
     update_report_tags,
 )
+from app.services.longitudinal_service import (
+    compare_multiple_reports,
+    export_chronological_csv,
+    find_duplicate_report,
+    get_chronological_reports,
+    get_multi_biomarker_series,
+    persist_processed_report,
+    update_report_metadata,
+)
 from clinical_engine import (
     FLAGGED_STATUSES,
     RULE_VERSION,
@@ -106,7 +115,17 @@ class ReportDetailOut(BaseModel):
 
     report_id: int
     report_date: str
+    selected_observation_date: str | None = None
+    collection_date: str | None = None
+    test_date: str | None = None
+    verification_date: str | None = None
+    date_source: str = "report_date"
+    date_confidence: float = 0.95
+    requires_date_confirmation: bool = False
+    detected_dates: list[dict[str, str]] = []
     date_inferred: bool
+    report_name: str = "Laboratory Report"
+    report_type: str = "General Lab Panel"
     lab_name: str
     provider_used: str | None = None
     disclaimer: str
@@ -119,6 +138,7 @@ class ReportDetailOut(BaseModel):
     verification_status: str = "verified"
     calculated_indices: list[CalculatedIndexOut] = []
     tags: list[str] = []
+    duplicate_match: dict | None = None
 
 
 class ReportSummaryOut(BaseModel):
@@ -243,7 +263,17 @@ def _serialize_report_detail(report: Report) -> ReportDetailOut:
     return ReportDetailOut(
         report_id=report.id,
         report_date=report.report_date,
+        selected_observation_date=report.report_date,
+        collection_date=getattr(report, "collection_date", None),
+        test_date=getattr(report, "test_date", None),
+        verification_date=getattr(report, "verification_date", None),
+        date_source=getattr(report, "date_source", "report_date") or "report_date",
+        date_confidence=float(getattr(report, "date_confidence", 0.95) or 0.95),
+        requires_date_confirmation=bool(getattr(report, "requires_date_confirmation", False)),
+        detected_dates=json.loads(getattr(report, "detected_dates_json", "[]") or "[]"),
         date_inferred=report.date_inferred,
+        report_name=getattr(report, "report_name", "Laboratory Report") or "Laboratory Report",
+        report_type=getattr(report, "report_type", "General Lab Panel") or "General Lab Panel",
         lab_name=report.lab_name,
         provider_used=report.provider_used,
         disclaimer=report.disclaimer,
@@ -509,10 +539,18 @@ async def _read_upload_bounded(file: UploadFile) -> bytes:
     return b"".join(chunks)
 
 
+class ReportMetadataUpdateIn(BaseModel):
+    selected_observation_date: str | None = None
+    lab_name: str | None = None
+    report_name: str | None = None
+    report_type: str | None = None
+
+
 @app.post("/api/reports/upload", response_model=ReportDetailOut)
 async def upload_report(
     file: UploadFile = File(...),
     consent: bool = Form(...),
+    duplicate_action: str = Form("allow"),
     db: Session = Depends(get_db),
 ) -> ReportDetailOut:
     """Upload, scrub, extract, deterministically score, and persist a lab report."""
@@ -536,58 +574,164 @@ async def upload_report(
     except ExtractionProviderError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    report = Report(
-        stored_filename=processed.stored_filename,
-        report_date=processed.report_date,
-        date_inferred=processed.date_inferred,
-        lab_name=processed.lab_name,
-        provider_used=processed.provider_used,
-        disclaimer=processed.disclaimer,
-        critical_alerts=json.dumps(processed.critical_alerts),
-        clinical_summary=json.dumps(processed.clinical_summary),
-        source_type=processed.source_type,
-        quality_score=processed.quality_score,
-        quality_issues=json.dumps(processed.quality_issues),
-        verification_status=processed.verification_status,
-    )
-    for item in processed.readings:
-        ev = item.evaluated
-        report.readings.append(
-            BiomarkerReading(
-                canonical_name=ev.canonical_name,
-                display_name=ev.display_name,
-                raw_name=ev.raw_name,
-                value=ev.value,
-                unit=ev.unit,
-                ref_min=ev.ref_min,
-                ref_max=ev.ref_max,
-                status=ev.status,
-                explanation=item.explanation,
-                doctor_questions=json.dumps(item.doctor_questions),
-                extraction_confidence=item.extraction_confidence,
-                rule_version=RULE_VERSION,
-            )
+    report, dup = persist_processed_report(db, processed, duplicate_action=duplicate_action)
+    if report is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Duplicate report skipped (matches existing report #{dup['report_id']} from {dup['report_date']}).",
+        )
+    out = _serialize_report_detail(report)
+    out.duplicate_match = dup
+    return out
+
+
+@app.post("/api/reports/batch-upload")
+async def batch_upload_reports(
+    files: list[UploadFile] = File(...),
+    consent: bool = Form(...),
+    duplicate_action: str = Form("allow"),
+    db: Session = Depends(get_db),
+):
+    """Upload and process multiple reports independently with partial-success support."""
+    if not consent:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit user consent is required before uploading documents to cloud AI.",
         )
 
-    db.add(report)
-    db.flush()
-    db.add(
-        TimelineEvent(
-            event_date=report.report_date,
-            event_type="report_upload",
-            title=f"Lab Report Uploaded — {report.lab_name}",
-            notes=f"{len(report.readings)} biomarkers analyzed ({len(processed.critical_alerts)} critical).",
-            report_id=report.id,
-        )
-    )
-    record_audit_event(
+    results: list[dict] = []
+    succeeded = 0
+    failed = 0
+    skipped = 0
+
+    for idx, upload_file in enumerate(files):
+        fname = upload_file.filename or f"report_{idx + 1}"
+        try:
+            file_bytes = await _read_upload_bounded(upload_file)
+            processed = process_uploaded_report(
+                filename=fname,
+                file_bytes=file_bytes,
+                consent=consent,
+            )
+            report, dup = persist_processed_report(
+                db,
+                processed,
+                duplicate_action=duplicate_action,
+            )
+            if report is None:
+                skipped += 1
+                results.append(
+                    {
+                        "index": idx,
+                        "filename": fname,
+                        "status": "duplicate_skipped",
+                        "duplicate_match": dup,
+                        "error": None,
+                        "report": None,
+                    }
+                )
+                continue
+
+            succeeded += 1
+            detail = _serialize_report_detail(report)
+            detail.duplicate_match = dup
+            results.append(
+                {
+                    "index": idx,
+                    "filename": fname,
+                    "status": "succeeded",
+                    "duplicate_match": dup,
+                    "error": None,
+                    "report": detail.model_dump(),
+                }
+            )
+        except Exception as exc:
+            db.rollback()
+            failed += 1
+            err_msg = getattr(exc, "detail", None) or getattr(exc, "error", None) or str(exc)
+            results.append(
+                {
+                    "index": idx,
+                    "filename": fname,
+                    "status": "failed",
+                    "duplicate_match": None,
+                    "error": err_msg,
+                    "report": None,
+                }
+            )
+
+    return {
+        "total": len(files),
+        "succeeded": succeeded,
+        "failed": failed,
+        "skipped": skipped,
+        "results": results,
+    }
+
+
+@app.post("/api/reports/check-duplicate")
+async def check_duplicate_report(
+    file: UploadFile | None = File(None),
+    lab_name: str | None = Form(None),
+    report_date: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    """Check whether an uploaded file hash or lab+date matches an existing stored report."""
+    import hashlib
+
+    file_hash = None
+    if file is not None:
+        raw = await _read_upload_bounded(file)
+        file_hash = hashlib.sha256(raw).hexdigest()
+    dup = find_duplicate_report(
         db,
-        "report_uploaded",
-        f"report_id={report.id} provider={processed.provider_used} readings={len(report.readings)}",
+        file_hash=file_hash,
+        lab_name=lab_name,
+        report_date=report_date,
     )
-    db.commit()
-    db.refresh(report)
-    return _serialize_report_detail(report)
+    return {"is_duplicate": dup is not None, "match": dup}
+
+
+@app.get("/api/reports/chronological")
+def list_chronological_reports(
+    sort: str = "desc",
+    year: str | None = None,
+    month: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    lab_name: str | None = None,
+    report_type: str | None = None,
+    biomarker: str | None = None,
+    status: str | None = None,
+    needs_date_confirmation: bool | None = None,
+    db: Session = Depends(get_db),
+):
+    """Chronological health timeline & report explorer with structured filtering."""
+    return get_chronological_reports(
+        db,
+        sort=sort,
+        year=year,
+        month=month,
+        start_date=start_date,
+        end_date=end_date,
+        lab_name=lab_name,
+        report_type=report_type,
+        biomarker=biomarker,
+        status=status,
+        needs_date_confirmation=needs_date_confirmation,
+    )
+
+
+@app.get("/api/reports/export/csv")
+def export_all_reports_csv(db: Session = Depends(get_db)):
+    """Download complete chronological report summary as CSV."""
+    payload = get_chronological_reports(db, sort="asc")
+    csv_text = export_chronological_csv(payload["reports"])
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="meditrack_report_history.csv"'},
+    )
 
 
 @app.get("/api/reports", response_model=list[ReportSummaryOut])
@@ -613,6 +757,29 @@ def list_reports(db: Session = Depends(get_db)) -> list[ReportSummaryOut]:
             )
         )
     return summaries
+
+
+@app.patch("/api/reports/{report_id}/metadata", response_model=ReportDetailOut)
+def patch_report_metadata(
+    report_id: int,
+    payload: ReportMetadataUpdateIn,
+    db: Session = Depends(get_db),
+) -> ReportDetailOut:
+    """Confirm or correct a report's observation date, lab name, report name, or category."""
+    try:
+        updated = update_report_metadata(
+            db,
+            report_id,
+            selected_observation_date=payload.selected_observation_date,
+            lab_name=payload.lab_name,
+            report_name=payload.report_name,
+            report_type=payload.report_type,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return _serialize_report_detail(updated)
 
 
 @app.get("/api/reports/{report_id}", response_model=ReportDetailOut)
@@ -809,6 +976,35 @@ def get_report_comparison(
     if comp is None:
         raise HTTPException(status_code=404, detail="One or both reports not found.")
     return comp
+
+
+@app.get("/api/comparisons/multi")
+def get_multi_report_comparison(
+    report_ids: str = Query(..., min_length=1),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Compare 2 or more reports side by side preserving historical reference bounds."""
+    parsed_ids: list[int] = []
+    for tok in report_ids.split(","):
+        tok = tok.strip()
+        if tok.isdigit():
+            parsed_ids.append(int(tok))
+    comp = compare_multiple_reports(db, parsed_ids)
+    if comp is None:
+        raise HTTPException(status_code=400, detail="Select at least 2 valid reports to compare.")
+    return comp
+
+
+@app.get("/api/analytics/series")
+def get_analytics_series(
+    biomarkers: str = Query(..., min_length=1),
+    start_date: str | None = None,
+    end_date: str | None = None,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return chronological multi-biomarker time series preserving per-reading ranges."""
+    names = [b.strip() for b in biomarkers.split(",") if b.strip()]
+    return get_multi_biomarker_series(db, names, start_date=start_date, end_date=end_date)
 
 
 @app.get("/api/biomarkers/passport")

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, GitCompare, Search, Star } from "lucide-react";
+import { BookOpen, Download, GitCompare, Search, Star } from "lucide-react";
 import {
   Area,
   Bar,
@@ -18,15 +18,18 @@ import {
 import {
   fetchComparison,
   fetchFavorites,
+  fetchMultiComparison,
   fetchPassportDetail,
   fetchPassportList,
   toggleFavorite,
 } from "@/lib/api";
-import type {
-  PassportDetailResponse,
-  PassportSummaryItem,
-  ReportComparisonResponse,
-  ReportSummary,
+import {
+  ORGAN_PANELS,
+  type MultiComparisonResponse,
+  type PassportDetailResponse,
+  type PassportSummaryItem,
+  type ReportComparisonResponse,
+  type ReportSummary,
 } from "@/lib/types";
 import {
   CHART_COLORS,
@@ -370,7 +373,12 @@ export function ComparisonView({ reports }: { reports: ReportSummary[] }) {
   const [targetId, setTargetId] = useState<number>(
     reports[0]?.report_id ?? 0
   );
+  const [selectedIds, setSelectedIds] = useState<number[]>(() =>
+    reports.slice(0, Math.min(3, reports.length)).map((r) => r.report_id)
+  );
+  const [panelFilter, setPanelFilter] = useState<string>("");
   const [comp, setComp] = useState<ReportComparisonResponse | null>(null);
+  const [multiComp, setMultiComp] = useState<MultiComparisonResponse | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -387,6 +395,66 @@ export function ComparisonView({ reports }: { reports: ReportSummary[] }) {
       cancelled = true;
     };
   }, [baseId, targetId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (selectedIds.length >= 2) {
+      fetchMultiComparison(selectedIds)
+        .then((res) => {
+          if (!cancelled) setMultiComp(res);
+        })
+        .catch(() => {
+          if (!cancelled) setMultiComp(null);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedIds]);
+
+  function exportComparisonCsv() {
+    if (!multiComp) return;
+    const headers = [
+      "Biomarker",
+      "Panel",
+      ...multiComp.reports.flatMap((r) => [
+        `${r.report_date} Value`,
+        `${r.report_date} Range`,
+        `${r.report_date} Status`,
+      ]),
+      "Abs Delta",
+      "Pct Change",
+    ];
+    const lines = [headers.join(",")];
+    for (const row of multiComp.rows) {
+      if (panelFilter && row.panel !== panelFilter) continue;
+      const cells = row.observations.flatMap((obs) =>
+        obs
+          ? [
+              `"${formatNumericValue(obs.value)} ${obs.unit}"`,
+              `"${formatReferenceRange(obs.ref_min, obs.ref_max, obs.unit)}"`,
+              obs.status,
+            ]
+          : ["—", "—", "MISSING"]
+      );
+      lines.push(
+        [
+          `"${row.display_name}"`,
+          `"${row.panel}"`,
+          ...cells,
+          row.abs_delta !== null ? String(row.abs_delta) : "",
+          row.pct_delta !== null ? `${row.pct_delta}%` : "",
+        ].join(",")
+      );
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "meditrack_comparison.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   const barChartData = useMemo(() => {
     if (!comp) return [];
@@ -450,9 +518,168 @@ export function ComparisonView({ reports }: { reports: ReportSummary[] }) {
                 </option>
               ))}
             </select>
+            <select
+              aria-label="Filter organ panel"
+              value={panelFilter}
+              onChange={(e) => setPanelFilter(e.target.value)}
+              className="rounded-lg border border-[#D8D4C5] bg-white px-3 py-1.5 text-xs"
+            >
+              <option value="">All Organ Panels</option>
+              {ORGAN_PANELS.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={exportComparisonCsv}
+              disabled={!multiComp}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#D8D4C5] bg-white px-3 py-1.5 text-xs font-semibold text-[#244B43] hover:bg-[#F3F0E5] disabled:opacity-45"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
+            </button>
           </div>
         }
       />
+
+      {/* Multi-Report Selector (2 or more chronological reports) */}
+      <div className="med-card-outlined rounded-2xl p-4 space-y-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-[#244B43]">
+            Multi-Report Matrix Selection ({selectedIds.length} selected)
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedIds(reports.map((r) => r.report_id))}
+              className="rounded-full border border-[#D8D4C5] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#244B43]"
+            >
+              Select All
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="rounded-full border border-[#D8D4C5] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#4A5D58]"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {reports.map((r) => {
+            const checked = selectedIds.includes(r.report_id);
+            return (
+              <button
+                key={r.report_id}
+                type="button"
+                onClick={() =>
+                  setSelectedIds((prev) =>
+                    checked
+                      ? prev.filter((id) => id !== r.report_id)
+                      : [...prev, r.report_id]
+                  )
+                }
+                className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
+                  checked
+                    ? "border-[#244B43] bg-[#E2EEE6] font-semibold text-[#244B43]"
+                    : "border-[#D8D4C5] bg-white text-[#4A5D58]"
+                }`}
+              >
+                {r.report_date} · {r.lab_name}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {multiComp && selectedIds.length >= 2 && (
+        <div className="med-card-outlined overflow-hidden rounded-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4E0D3] bg-[#F3F0E5] px-4 py-3 text-xs">
+            <span className="font-bold text-[#244B43]">
+              Chronological Multi-Report Matrix ({multiComp.reports.length} Reports)
+            </span>
+            <span className="text-[11px] text-[#6E7F7A]">
+              Historical reference intervals preserved per report
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#E4E0D3] bg-[#FAF9F4] text-[#4A5D58]">
+                  <th className="px-3 py-2.5">Biomarker</th>
+                  {multiComp.reports.map((r) => (
+                    <th key={r.report_id} className="px-3 py-2.5 font-mono">
+                      <div>{r.report_date}</div>
+                      <div className="text-[10px] font-normal text-[#6E7F7A]">
+                        {r.lab_name}
+                      </div>
+                    </th>
+                  ))}
+                  <th className="px-3 py-2.5">Span Change</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E4E0D3] bg-white">
+                {multiComp.rows
+                  .filter((row) => !panelFilter || row.panel === panelFilter)
+                  .map((row) => (
+                    <tr key={row.canonical_name} className="hover:bg-[#FAF9F4]">
+                      <td className="px-3 py-2.5">
+                        <p className="font-semibold text-[#1A2E29]">
+                          {row.display_name}
+                        </p>
+                        <p className="text-[10px] text-[#6E7F7A]">{row.panel}</p>
+                        {row.ref_range_changed && (
+                          <span className="mt-0.5 inline-block rounded-full bg-[#F7EEDB] px-2 py-0.5 text-[9px] font-semibold text-[#8F5B14]">
+                            Ref Range Changed
+                          </span>
+                        )}
+                      </td>
+                      {row.observations.map((obs, idx) => (
+                        <td key={idx} className="px-3 py-2.5">
+                          {obs ? (
+                            <div className="space-y-0.5">
+                              <p className="font-mono font-semibold text-[#1A2E29] tabular-nums">
+                                {formatNumericValue(obs.value)} {obs.unit}
+                              </p>
+                              <p className="font-mono text-[10px] text-[#6E7F7A]">
+                                {formatReferenceRange(obs.ref_min, obs.ref_max, obs.unit)}
+                              </p>
+                              <StatusBadge status={obs.status} />
+                            </div>
+                          ) : (
+                            <span className="text-[#9BA8A3]">—</span>
+                          )}
+                        </td>
+                      ))}
+                      <td className="px-3 py-2.5 font-mono tabular-nums">
+                        {row.abs_delta !== null && row.pct_delta !== null ? (
+                          <div>
+                            <p className="font-semibold text-[#244B43]">
+                              {row.abs_delta > 0 ? "+" : ""}
+                              {row.abs_delta}
+                            </p>
+                            <p className="text-[10px] text-[#6E7F7A]">
+                              ({row.pct_delta > 0 ? "+" : ""}
+                              {row.pct_delta}%)
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-[#6E7F7A]">
+                            {row.direction === "unit_mismatch"
+                              ? "Incompatible units"
+                              : "Single point"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {comp && (
         <div className="space-y-6">

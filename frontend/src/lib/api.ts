@@ -1,10 +1,15 @@
 import type {
   AssistantResponse,
+  BatchUploadResponse,
+  ChronologicalReportsResponse,
   ConsultationSummaryResponse,
   DataQualityResponse,
   DeleteReportResponse,
+  DuplicateMatch,
   LlmHealthStatus,
   MissingBiomarkersResponse,
+  MultiComparisonResponse,
+  MultiSeriesResponse,
   OrganExplorerResponse,
   OverviewResponse,
   PassportDetailResponse,
@@ -378,4 +383,112 @@ export async function restoreBackupJson(
       body: JSON.stringify(payload),
     }
   );
+}
+
+export async function batchUploadReports(
+  files: File[],
+  consent: boolean,
+  duplicateAction: "allow" | "skip" | "replace" = "allow"
+): Promise<BatchUploadResponse> {
+  const formData = new FormData();
+  for (const file of files) {
+    formData.append("files", file);
+  }
+  formData.append("consent", consent ? "true" : "false");
+  formData.append("duplicate_action", duplicateAction);
+  return requestJson<BatchUploadResponse>(
+    `${API_BASE_URL}/api/reports/batch-upload`,
+    { method: "POST", body: formData },
+    180_000
+  );
+}
+
+export async function checkDuplicateReport(
+  file: File
+): Promise<{ is_duplicate: boolean; match: DuplicateMatch | null }> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return requestJson<{ is_duplicate: boolean; match: DuplicateMatch | null }>(
+    `${API_BASE_URL}/api/reports/check-duplicate`,
+    { method: "POST", body: formData }
+  );
+}
+
+export async function fetchChronologicalReports(params?: {
+  sort?: "asc" | "desc";
+  year?: string;
+  month?: string;
+  start_date?: string;
+  end_date?: string;
+  lab_name?: string;
+  report_type?: string;
+  biomarker?: string;
+  status?: string;
+  needs_date_confirmation?: boolean;
+}): Promise<ChronologicalReportsResponse> {
+  const qs = new URLSearchParams();
+  if (params?.sort) qs.set("sort", params.sort);
+  if (params?.year) qs.set("year", params.year);
+  if (params?.month) qs.set("month", params.month);
+  if (params?.start_date) qs.set("start_date", params.start_date);
+  if (params?.end_date) qs.set("end_date", params.end_date);
+  if (params?.lab_name) qs.set("lab_name", params.lab_name);
+  if (params?.report_type) qs.set("report_type", params.report_type);
+  if (params?.biomarker) qs.set("biomarker", params.biomarker);
+  if (params?.status) qs.set("status", params.status);
+  if (params?.needs_date_confirmation !== undefined) {
+    qs.set("needs_date_confirmation", String(params.needs_date_confirmation));
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<ChronologicalReportsResponse>(
+    `${API_BASE_URL}/api/reports/chronological${suffix}`,
+    { cache: "no-store" }
+  );
+}
+
+export async function updateReportMetadata(
+  reportId: number,
+  payload: {
+    selected_observation_date?: string;
+    lab_name?: string;
+    report_name?: string;
+    report_type?: string;
+  }
+): Promise<ReportDetail> {
+  return requestJson<ReportDetail>(
+    `${API_BASE_URL}/api/reports/${reportId}/metadata`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function fetchMultiComparison(
+  reportIds: number[]
+): Promise<MultiComparisonResponse> {
+  return requestJson<MultiComparisonResponse>(
+    `${API_BASE_URL}/api/comparisons/multi?report_ids=${reportIds.join(",")}`,
+    { cache: "no-store" }
+  );
+}
+
+export async function fetchAnalyticsSeries(
+  biomarkers: string[],
+  startDate?: string,
+  endDate?: string
+): Promise<MultiSeriesResponse> {
+  const qs = new URLSearchParams();
+  qs.set("biomarkers", biomarkers.join(","));
+  if (startDate) qs.set("start_date", startDate);
+  if (endDate) qs.set("end_date", endDate);
+  return requestJson<MultiSeriesResponse>(
+    `${API_BASE_URL}/api/analytics/series?${qs.toString()}`,
+    { cache: "no-store" }
+  );
+}
+
+export function getChronologicalCsvUrl(): string {
+  return `${API_BASE_URL}/api/reports/export/csv`;
 }

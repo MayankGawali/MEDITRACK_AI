@@ -4,21 +4,39 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  CalendarClock,
   CheckCircle2,
   FileText,
+  RefreshCw,
   ShieldCheck,
+  Trash2,
   Upload,
 } from "lucide-react";
-import { fetchLlmHealth, uploadReport } from "@/lib/api";
+import {
+  fetchLlmHealth,
+  updateReportMetadata,
+  uploadReport,
+} from "@/lib/api";
 import type { LlmHealthStatus, ReportDetail } from "@/lib/types";
 import { EditorialHeader } from "./ui/DesignSystem";
 
 const ACCEPTED_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png"];
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
+interface QueuedFileItem {
+  id: string;
+  file: File;
+  status: "queued" | "processing" | "succeeded" | "failed" | "skipped";
+  error?: string | null;
+  validationWarning?: string | null;
+  result?: ReportDetail;
+  confirmDateInput?: string;
+}
+
 interface UploadReportTabProps {
   onUploadSuccess: (report: ReportDetail, durationSec?: number) => void;
   onAnalyzingChange?: (analyzing: boolean) => void;
+  onOpenReport?: (reportId: number) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -30,10 +48,13 @@ function formatBytes(bytes: number): string {
 export function UploadReportTab({
   onUploadSuccess,
   onAnalyzingChange,
+  onOpenReport,
 }: UploadReportTabProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const nextItemIdRef = useRef(1);
+  const [queue, setQueue] = useState<QueuedFileItem[]>([]);
   const [consent, setConsent] = useState(false);
+  const [duplicateAction, setDuplicateAction] = useState<"allow" | "skip" | "replace">("allow");
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -51,41 +72,112 @@ export function UploadReportTab({
     };
   }, []);
 
-  function validateAndSelectFile(file: File | null) {
+  function addFilesToQueue(fileList: FileList | File[] | null) {
     setErrorMessage(null);
-    if (!file) {
-      setSelectedFile(null);
-      return;
+    if (!fileList || fileList.length === 0) return;
+
+    const additions: QueuedFileItem[] = [];
+    for (const file of Array.from(fileList)) {
+      const lowerName = file.name.toLowerCase();
+      let warning: string | null = null;
+      if (!ACCEPTED_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) {
+        warning = "Unsupported type (expected .pdf, .jpg, .jpeg, or .png).";
+      } else if (file.size === 0) {
+        warning = "File is empty (0 bytes).";
+      } else if (file.size > MAX_FILE_BYTES) {
+        warning = "Exceeds 10 MB per-file limit.";
+      }
+      const itemId = `q-${nextItemIdRef.current++}`;
+      additions.push({
+        id: itemId,
+        file,
+        status: warning ? "failed" : "queued",
+        error: warning,
+        validationWarning: warning,
+      });
     }
 
-    const lowerName = file.name.toLowerCase();
-    if (!ACCEPTED_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) {
-      setSelectedFile(null);
-      setErrorMessage(
-        "Unsupported file type. Choose a .pdf, .jpg, .jpeg, or .png report."
-      );
-      return;
-    }
-    if (file.size === 0) {
-      setSelectedFile(null);
-      setErrorMessage("The selected file is empty.");
-      return;
-    }
-    if (file.size > MAX_FILE_BYTES) {
-      setSelectedFile(null);
-      setErrorMessage(
-        "File exceeds the 10 MB limit. Upload a smaller document."
-      );
-      return;
-    }
-
-    setSelectedFile(file);
+    setQueue((prev) => [...prev, ...additions]);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
-  async function runUpload() {
+  function removeItem(id: string) {
+    setQueue((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  async function processSingleItem(item: QueuedFileItem): Promise<ReportDetail | null> {
+    if (item.validationWarning) return null;
+    setQueue((prev) =>
+      prev.map((q) => (q.id === item.id ? { ...q, status: "processing", error: null } : q))
+    );
+    try {
+      const formData = new FormData();
+      formData.append("file", item.file);
+      formData.append("consent", "true");
+      formData.append("duplicate_action", duplicateAction);
+
+      const res =
+        duplicateAction === "allow"
+          ? await uploadReport(item.file, true)
+          : await (async () => {
+              const apiMod = await import("@/lib/api");
+              const r = await fetch(`${apiMod.API_BASE_URL}/api/reports/upload`, {
+                method: "POST",
+                body: formData,
+              });
+              if (r.status === 409) {
+                const body = (await r.json()) as { detail?: string };
+                throw new Error(`SKIPPED:${body.detail ?? "Duplicate skipped"}`);
+              }
+              if (!r.ok) {
+                const body = (await r.json().catch(() => ({}))) as { detail?: string; error?: string };
+                throw new Error(body.error || body.detail || `Upload failed (${r.status})`);
+              }
+              return (await r.json()) as ReportDetail;
+            })();
+
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.id === item.id
+            ? {
+                ...q,
+                status: "succeeded",
+                result: res,
+                confirmDateInput: res.report_date,
+              }
+            : q
+        )
+      );
+      return res;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Extraction failed.";
+      const isSkipped = msg.startsWith("SKIPPED:");
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.id === item.id
+            ? {
+                ...q,
+                status: isSkipped ? "skipped" : "failed",
+                error: isSkipped ? msg.replace("SKIPPED:", "") : msg,
+              }
+            : q
+        )
+      );
+      return null;
+    }
+  }
+
+  async function runBatchUpload(itemsToRun?: QueuedFileItem[]) {
     setErrorMessage(null);
-    if (!selectedFile) {
-      setErrorMessage("Select a PDF or image lab report before continuing.");
+    const targets = itemsToRun ?? queue.filter((q) => q.status === "queued" || q.status === "failed");
+    const validTargets = targets.filter((t) => !t.validationWarning);
+
+    if (queue.length === 0) {
+      setErrorMessage("Select one or more PDF or image lab reports before continuing.");
+      return;
+    }
+    if (validTargets.length === 0) {
+      setErrorMessage("No valid queued documents remain to process.");
       return;
     }
     if (!consent) {
@@ -97,28 +189,49 @@ export function UploadReportTab({
 
     setIsUploading(true);
     onAnalyzingChange?.(true);
-    const startedAt = performance.now();
+    let lastSucceeded: ReportDetail | null = null;
+
     try {
-      const result = await uploadReport(selectedFile, true);
-      const durationSec = Number(
-        ((performance.now() - startedAt) / 1000).toFixed(1)
-      );
-      setSelectedFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      onUploadSuccess(result, durationSec);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Upload failed. Please verify the file and try again."
-      );
+      for (const item of validTargets) {
+        const res = await processSingleItem(item);
+        if (res) lastSucceeded = res;
+      }
+
+      if (lastSucceeded) {
+        // Automatically open Breakdown when uploading a single file cleanly; keep batch review visible for multi-file batches
+        if (validTargets.length === 1 && queue.length === 1) {
+          setQueue([]);
+          onUploadSuccess(lastSucceeded);
+        } else {
+          // Refresh parent state without leaving the batch review table
+          onUploadSuccess(lastSucceeded);
+        }
+      }
     } finally {
       setIsUploading(false);
       onAnalyzingChange?.(false);
     }
   }
 
-  const stepIndex = !selectedFile ? 1 : !consent ? 2 : isUploading ? 3 : 2;
+  async function confirmDateForItem(item: QueuedFileItem) {
+    if (!item.result || !item.confirmDateInput) return;
+    try {
+      const updated = await updateReportMetadata(item.result.report_id, {
+        selected_observation_date: item.confirmDateInput,
+      });
+      setQueue((prev) =>
+        prev.map((q) => (q.id === item.id ? { ...q, result: updated } : q))
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to update date.");
+    }
+  }
+
+  const pendingCount = queue.filter((q) => !q.validationWarning && (q.status === "queued" || q.status === "failed")).length;
+  const succeededCount = queue.filter((q) => q.status === "succeeded").length;
+  const failedCount = queue.filter((q) => q.status === "failed").length;
+
+  const stepIndex = queue.length === 0 ? 1 : !consent ? 2 : isUploading || succeededCount > 0 ? 3 : 2;
   const providerLabel = llmHealth?.mock_ai
     ? "Offline Mock Mode (MOCK_AI=true)"
     : llmHealth?.gemini
@@ -130,8 +243,8 @@ export function UploadReportTab({
   return (
     <div className="space-y-6">
       <EditorialHeader
-        title="Upload Laboratory Report"
-        subtitle="Documents are scrubbed locally with PyMuPDF before extraction, then scored deterministically in Python."
+        title="Upload Laboratory Reports"
+        subtitle="Upload single or multiple historical reports (.pdf, .jpg, .png). Actual lab dates are extracted automatically and reports are arranged chronologically."
         actions={
           <div className="inline-flex items-center gap-2 rounded-full border border-[#2B3F39]/25 bg-[#DCEDEA] px-3.5 py-1.5 text-xs font-medium text-[#244B43]">
             <span
@@ -149,9 +262,9 @@ export function UploadReportTab({
       {/* Workflow Stepper */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {[
-          { num: 1, title: "1. Select Lab Document", tone: "bg-[#E2EEE6]" },
-          { num: 2, title: "2. Review Privacy & Consent", tone: "bg-[#DCEDEA]" },
-          { num: 3, title: "3. Extract, Verify & Score", tone: "bg-[#E9DFC9]" },
+          { num: 1, title: "1. Select 1 or More Reports", tone: "bg-[#E2EEE6]" },
+          { num: 2, title: "2. Privacy Consent & Duplicates", tone: "bg-[#DCEDEA]" },
+          { num: 3, title: "3. Extract, Confirm Dates & Score", tone: "bg-[#E9DFC9]" },
         ].map((step) => {
           const active = stepIndex >= step.num;
           return (
@@ -173,7 +286,7 @@ export function UploadReportTab({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void runUpload();
+          void runBatchUpload();
         }}
         className="space-y-5"
       >
@@ -195,9 +308,9 @@ export function UploadReportTab({
             e.preventDefault();
             e.stopPropagation();
             setIsDragging(false);
-            validateAndSelectFile(e.dataTransfer.files?.[0] ?? null);
+            addFilesToQueue(e.dataTransfer.files);
           }}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-3xl border-2 border-dashed p-10 text-center transition-colors ${
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-3xl border-2 border-dashed p-9 text-center transition-colors ${
             isDragging
               ? "border-[#244B43] bg-[#E2EEE6]"
               : "border-[#2B3F39]/30 bg-white hover:border-[#244B43] hover:bg-[#FAF9F4]"
@@ -207,78 +320,215 @@ export function UploadReportTab({
             ref={fileInputRef}
             id="report-file-input"
             type="file"
+            multiple
             accept=".pdf,.jpg,.jpeg,.png"
-            onChange={(e) => validateAndSelectFile(e.target.files?.[0] ?? null)}
+            onChange={(e) => addFilesToQueue(e.target.files)}
             className="sr-only"
           />
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#2B3F39]/20 bg-[#DCEDEA] text-[#244B43]">
             <Upload className="h-5 w-5" />
           </div>
           <p className="mt-4 font-display text-base font-bold text-[#1A2E29]">
-            Drop your laboratory report here, or{" "}
+            Drop one or multiple lab reports here, or{" "}
             <span className="text-[#397F79] underline">browse files</span>
           </p>
           <p className="mt-1 text-xs text-[#6E7F7A]">
-            Digital PDFs, scanned PDFs, JPG, and PNG up to 10 MB
+            Supports multi-PDF & multi-image batches (JPG, PNG, PDF up to 10 MB each) · Partial success supported
           </p>
         </label>
 
-        {selectedFile && (
-          <div className="med-card-outlined flex items-center justify-between gap-3 rounded-2xl px-4 py-3.5">
-            <div className="flex items-center gap-3 min-w-0">
-              <FileText className="h-5 w-5 shrink-0 text-[#244B43]" />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-[#1A2E29]">
-                  {selectedFile.name}
-                </p>
-                <p className="font-mono text-xs text-[#6E7F7A] tabular-nums">
-                  {formatBytes(selectedFile.size)}
-                </p>
-              </div>
+        {/* Queued & Processed Document List */}
+        {queue.length > 0 && (
+          <div className="med-card-outlined overflow-hidden rounded-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4E0D3] bg-[#F3F0E5] px-5 py-3 text-xs">
+              <span className="font-bold text-[#244B43]">
+                Document Queue ({queue.length}) · {succeededCount} Succeeded · {failedCount} Failed
+              </span>
+              {!isUploading && (
+                <button
+                  type="button"
+                  onClick={() => setQueue([])}
+                  className="text-[11px] font-semibold text-[#6E7F7A] hover:text-[#244B43]"
+                >
+                  Clear Queue
+                </button>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedFile(null);
-                setErrorMessage(null);
-                if (fileInputRef.current) fileInputRef.current.value = "";
-              }}
-              className="rounded-full border border-[#D8D4C5] px-3 py-1 text-xs font-medium text-[#4A5D58] hover:bg-[#F3F0E5]"
-            >
-              Remove
-            </button>
+
+            <div className="divide-y divide-[#E4E0D3] bg-white">
+              {queue.map((item) => {
+                const rep = item.result as (ReportDetail & {
+                  date_source?: string;
+                  requires_date_confirmation?: boolean;
+                  report_type?: string;
+                }) | undefined;
+                return (
+                  <div key={item.id} className="space-y-2 p-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <FileText className="h-4 w-4 shrink-0 text-[#244B43]" />
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-[#1A2E29]">
+                            {item.file.name}
+                          </p>
+                          <p className="font-mono text-[11px] text-[#6E7F7A]">
+                            {formatBytes(item.file.size)}
+                            {rep ? ` · ${rep.lab_name} · ${rep.report_date} (${rep.readings.length} markers)` : ""}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            item.status === "succeeded"
+                              ? "bg-[#E2EEE6] text-[#244B43]"
+                              : item.status === "processing"
+                                ? "bg-[#DCEDEA] text-[#244B43]"
+                                : item.status === "skipped"
+                                  ? "bg-[#E9DFC9] text-[#5C461B]"
+                                  : item.status === "failed"
+                                    ? "bg-[#FBEAEA] text-[#9A2F2E]"
+                                    : "bg-[#F3F0E5] text-[#4A5D58]"
+                          }`}
+                        >
+                          {item.status === "processing"
+                            ? "Extracting…"
+                            : item.status === "succeeded"
+                              ? "Processed"
+                              : item.status === "skipped"
+                                ? "Duplicate Skipped"
+                                : item.status === "failed"
+                                  ? "Failed"
+                                  : "Ready"}
+                        </span>
+
+                        {item.status === "failed" && !item.validationWarning && !isUploading && (
+                          <button
+                            type="button"
+                            onClick={() => void runBatchUpload([item])}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#D8D4C5] px-2.5 py-1 text-[11px] font-medium text-[#244B43] hover:bg-[#F3F0E5]"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            <span>Retry</span>
+                          </button>
+                        )}
+
+                        {rep && onOpenReport && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenReport(rep.report_id)}
+                            className="rounded-full bg-[#DCEDEA] px-2.5 py-1 text-[11px] font-semibold text-[#244B43]"
+                          >
+                            Open
+                          </button>
+                        )}
+
+                        {!isUploading && item.status !== "succeeded" && (
+                          <button
+                            type="button"
+                            onClick={() => removeItem(item.id)}
+                            aria-label={`Remove ${item.file.name}`}
+                            className="rounded-lg p-1 text-[#6E7F7A] hover:bg-[#F3F0E5]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {item.error && (
+                      <p className="rounded-lg bg-[#FBEAEA] px-3 py-1.5 text-[11px] text-[#9A2F2E]">
+                        {item.error}
+                      </p>
+                    )}
+
+                    {rep?.requires_date_confirmation && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C4842D]/35 bg-[#E9DFC9]/70 px-3 py-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[#5C461B]">
+                          <CalendarClock className="h-3.5 w-3.5" />
+                          Date requires confirmation (source: {rep.date_source ?? "inferred"}):
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="date"
+                            value={item.confirmDateInput ?? rep.report_date}
+                            onChange={(e) =>
+                              setQueue((prev) =>
+                                prev.map((q) =>
+                                  q.id === item.id ? { ...q, confirmDateInput: e.target.value } : q
+                                )
+                              )
+                            }
+                            className="rounded-lg border border-[#D8D4C5] bg-white px-2 py-1 font-mono text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void confirmDateForItem(item)}
+                            className="rounded-full bg-[#244B43] px-2.5 py-1 font-semibold text-white"
+                          >
+                            Confirm Date
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
-        <div className="rounded-2xl border border-[#2B3F39]/25 bg-[#F3F0E5] p-5">
-          <label
-            htmlFor="cloud-consent-checkbox"
-            className="flex cursor-pointer items-start gap-3"
-          >
-            <input
-              id="cloud-consent-checkbox"
-              type="checkbox"
-              checked={consent}
-              onChange={(e) => {
-                setConsent(e.target.checked);
-                setErrorMessage(null);
-              }}
-              className="mt-0.5 h-4 w-4 rounded border-[#2B3F39] accent-[#244B43]"
-            />
-            <div className="text-xs leading-relaxed text-[#4A5D58]">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[#244B43]">
-                <ShieldCheck className="h-4 w-4" />
-                Explicit Cloud AI Processing Consent
-              </span>
-              <p className="mt-1">
-                MediTrack strips patient names, phone numbers, emails, Aadhaar,
-                PAN, and IDs from digital text, and crops the top 15% header of
-                scanned pages before sending anonymized biomarker content to
-                Google Gemini. Temporary files are deleted immediately after
-                extraction.
-              </p>
-            </div>
-          </label>
+        {/* Duplicate Policy + Consent */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+          <div className="rounded-2xl border border-[#2B3F39]/25 bg-[#F3F0E5] p-5 md:col-span-8">
+            <label
+              htmlFor="cloud-consent-checkbox"
+              className="flex cursor-pointer items-start gap-3"
+            >
+              <input
+                id="cloud-consent-checkbox"
+                type="checkbox"
+                checked={consent}
+                onChange={(e) => {
+                  setConsent(e.target.checked);
+                  setErrorMessage(null);
+                }}
+                className="mt-0.5 h-4 w-4 rounded border-[#2B3F39] accent-[#244B43]"
+              />
+              <div className="text-xs leading-relaxed text-[#4A5D58]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#244B43]">
+                  <ShieldCheck className="h-4 w-4" />
+                  Explicit Cloud AI Processing Consent
+                </span>
+                <p className="mt-1">
+                  MediTrack strips patient names, phone numbers, emails, Aadhaar,
+                  PAN, and IDs locally, and crops the top 15% header of scanned
+                  pages before sending anonymized biomarker content to Google
+                  Gemini. Temporary files are deleted immediately after extraction.
+                </p>
+              </div>
+            </label>
+          </div>
+
+          <div className="rounded-2xl border border-[#D8D4C5] bg-white p-5 text-xs md:col-span-4">
+            <p className="font-semibold text-[#244B43]">Duplicate Report Handling</p>
+            <p className="mt-0.5 text-[11px] text-[#6E7F7A]">
+              Matches by file hash, biomarker fingerprint, or lab + date.
+            </p>
+            <select
+              aria-label="Duplicate handling"
+              value={duplicateAction}
+              onChange={(e) =>
+                setDuplicateAction(e.target.value as "allow" | "skip" | "replace")
+              }
+              className="mt-2.5 w-full rounded-xl border border-[#D8D4C5] bg-[#FAF9F4] px-3 py-2 text-xs font-medium text-[#1A2E29]"
+            >
+              <option value="allow">Keep Both (Preserve All)</option>
+              <option value="skip">Skip Duplicates</option>
+              <option value="replace">Replace Matching Report</option>
+            </select>
+          </div>
         </div>
 
         {errorMessage && (
@@ -294,11 +544,15 @@ export function UploadReportTab({
         <div className="flex flex-col items-center justify-center gap-2.5 pt-2 text-center">
           <button
             type="submit"
-            disabled={!selectedFile || !consent || isUploading}
+            disabled={pendingCount === 0 || !consent || isUploading}
             className="inline-flex items-center gap-2 rounded-full bg-[#244B43] px-7 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1A3832] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <span>
-              {isUploading ? "Analyzing Report…" : "Analyze Lab Report"}
+              {isUploading
+                ? "Analyzing Reports…"
+                : pendingCount > 1
+                  ? `Analyze ${pendingCount} Lab Reports`
+                  : "Analyze Lab Report"}
             </span>
             <ArrowRight className="h-4 w-4" />
           </button>
