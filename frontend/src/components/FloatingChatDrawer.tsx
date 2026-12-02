@@ -3,13 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Cpu,
   MessageSquare,
   Send,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
-import { askAssistant } from "@/lib/api";
+import {
+  DEFAULT_AI_MODELS,
+  askAssistant,
+  fetchAiModels,
+  type AiModelOption,
+} from "@/lib/api";
 import type { AssistantResponse } from "@/lib/types";
 
 interface ChatMessage {
@@ -34,11 +40,25 @@ export function FloatingChatDrawer() {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [consent, setConsent] = useState(false);
+  const [availableModels, setAvailableModels] = useState<AiModelOption[]>(DEFAULT_AI_MODELS);
+  const [selectedModel, setSelectedModel] = useState("auto");
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const nextIdRef = useRef(1);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAiModels()
+      .then((models) => {
+        if (!cancelled && models.length > 0) setAvailableModels(models);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -85,7 +105,7 @@ export function FloatingChatDrawer() {
     setLoading(true);
 
     try {
-      const res = await askAssistant(trimmed, consent);
+      const res = await askAssistant(trimmed, consent, selectedModel);
       setMessages((prev) => [
         ...prev,
         {
@@ -258,7 +278,7 @@ export function FloatingChatDrawer() {
                         <span className="inline-flex items-center gap-1 font-medium text-[#397F79]">
                           <Sparkles className="h-3 w-3" />
                           {msg.response.used_cloud_ai
-                            ? "Gemini 3.5 Flash-Lite"
+                            ? msg.response.model_used || "Cloud AI"
                             : "Offline Retrieval"}
                         </span>
                         <span>
@@ -286,6 +306,22 @@ export function FloatingChatDrawer() {
 
         {/* Bottom Composer */}
         <div className="border-t border-[#D8D4C5] bg-[#F3F0E5] p-4 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <Cpu className="h-3.5 w-3.5 shrink-0 text-[#244B43]" />
+            <select
+              aria-label="Chat AI model"
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
+              className="flex-1 rounded-lg border border-[#D8D4C5] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#1A2E29]"
+            >
+              {availableModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <label className="flex cursor-pointer items-start gap-2 text-[11px] leading-snug text-[#4A5D58]">
             <input
               type="checkbox"
@@ -294,7 +330,7 @@ export function FloatingChatDrawer() {
               className="mt-0.5 accent-[#244B43]"
             />
             <span>
-              Allow Gemini 3.5 Flash-Lite on minimized retrieved records
+              Allow Cloud AI synthesis on minimized retrieved records
               (unchecked = offline local retrieval)
             </span>
           </label>

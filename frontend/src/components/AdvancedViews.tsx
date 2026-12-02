@@ -6,15 +6,19 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Cpu,
   HeartPulse,
   MessageSquare,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import {
+  DEFAULT_AI_MODELS,
   askAssistant,
+  fetchAiModels,
   fetchOrganExplorer,
   fetchQualitySummary,
+  type AiModelOption,
 } from "@/lib/api";
 import type {
   AssistantResponse,
@@ -300,16 +304,30 @@ const SUGGESTED_QUESTIONS = [
 export function AskMediTrackView() {
   const [question, setQuestion] = useState("");
   const [consent, setConsent] = useState(false);
+  const [availableModels, setAvailableModels] = useState<AiModelOption[]>(DEFAULT_AI_MODELS);
+  const [selectedModel, setSelectedModel] = useState("auto");
   const [loading, setLoading] = useState(false);
   const [history, setHistory] = useState<
     Array<{ question: string; response: AssistantResponse }>
   >([]);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetchAiModels()
+      .then((models) => {
+        if (!cancelled && models.length > 0) setAvailableModels(models);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function submitQuestion(qText: string) {
     if (!qText.trim()) return;
     setLoading(true);
     try {
-      const res = await askAssistant(qText.trim(), consent);
+      const res = await askAssistant(qText.trim(), consent, selectedModel);
       setHistory((prev) => [{ question: qText.trim(), response: res }, ...prev]);
       setQuestion("");
     } finally {
@@ -362,18 +380,35 @@ export function AskMediTrackView() {
               <span>{loading ? "Retrieving…" : "Ask"}</span>
             </button>
           </div>
-          <label className="flex items-center gap-2 text-xs text-[#4A5D58]">
-            <input
-              type="checkbox"
-              checked={consent}
-              onChange={(e) => setConsent(e.target.checked)}
-              className="accent-[#244B43]"
-            />
-            <span>
-              Allow sending minimized retrieved records to Gemini 3.5 Flash-Lite
-              (leave unchecked for offline deterministic retrieval)
-            </span>
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs text-[#4A5D58]">
+              <input
+                type="checkbox"
+                checked={consent}
+                onChange={(e) => setConsent(e.target.checked)}
+                className="accent-[#244B43]"
+              />
+              <span>
+                Allow sending minimized retrieved records to Cloud AI
+                (leave unchecked for offline deterministic retrieval)
+              </span>
+            </label>
+            <div className="flex items-center gap-2">
+              <Cpu className="h-3.5 w-3.5 text-[#244B43]" />
+              <select
+                aria-label="Ask MediTrack AI model"
+                value={selectedModel}
+                onChange={(e) => setSelectedModel(e.target.value)}
+                className="rounded-lg border border-[#D8D4C5] bg-[#FAF9F4] px-2.5 py-1 text-xs font-medium text-[#1A2E29]"
+              >
+                {availableModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </form>
       </div>
 
@@ -390,7 +425,7 @@ export function AskMediTrackView() {
               <span className="inline-flex items-center gap-1">
                 <Sparkles className="h-3 w-3 text-[#397F79]" />
                 {item.response.used_cloud_ai
-                  ? "Gemini 3.5 Flash-Lite (Grounded)"
+                  ? `${item.response.model_used || "Cloud AI"} (Grounded)`
                   : "Offline Local Retrieval"}
               </span>
               <span>

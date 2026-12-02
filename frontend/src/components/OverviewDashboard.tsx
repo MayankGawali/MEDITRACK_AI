@@ -34,10 +34,13 @@ import {
   YAxis,
 } from "recharts";
 import {
+  DEFAULT_AI_MODELS,
   askAssistant,
+  fetchAiModels,
   fetchLlmHealth,
   fetchOverview,
   fetchTrend,
+  type AiModelOption,
 } from "@/lib/api";
 import {
   TREND_BIOMARKERS,
@@ -71,12 +74,15 @@ export function OverviewDashboard({
   const [trend, setTrend] = useState<TrendResponse | null>(null);
   const [question, setQuestion] = useState("");
   const [aiConsent, setAiConsent] = useState(false);
+  const [availableModels, setAvailableModels] = useState<AiModelOption[]>(DEFAULT_AI_MODELS);
+  const [selectedModel, setSelectedModel] = useState("auto");
   const [answer, setAnswer] = useState<AssistantResponse | null>(null);
   const [asking, setAsking] = useState(false);
 
   useEffect(() => {
     fetchOverview().then(setOverview).catch(() => {});
     fetchLlmHealth().then(setLlmHealth).catch(() => {});
+    fetchAiModels().then((m) => { if (m.length > 0) setAvailableModels(m); }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -159,7 +165,7 @@ export function OverviewDashboard({
     if (!question.trim()) return;
     setAsking(true);
     try {
-      const res = await askAssistant(question.trim(), aiConsent);
+      const res = await askAssistant(question.trim(), aiConsent, selectedModel);
       setAnswer(res);
     } finally {
       setAsking(false);
@@ -607,6 +613,18 @@ export function OverviewDashboard({
                 {asking ? "…" : "Ask"}
               </button>
             </div>
+            <select
+              aria-label="Dashboard AI model"
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
+              className="w-full rounded-lg border border-[#D8D4C5] bg-[#FAF9F4] px-2.5 py-1 text-[11px] font-medium text-[#1A2E29]"
+            >
+              {availableModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
             <label className="flex items-center gap-2 text-[11px] text-[#4A5D58]">
               <input
                 type="checkbox"
@@ -614,7 +632,7 @@ export function OverviewDashboard({
                 onChange={(e) => setAiConsent(e.target.checked)}
                 className="accent-[#244B43]"
               />
-              <span>Allow Gemini 3.5 Flash-Lite synthesis</span>
+              <span>Allow Cloud AI synthesis</span>
             </label>
           </form>
           {answer && (

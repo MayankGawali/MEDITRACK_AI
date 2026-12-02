@@ -375,6 +375,7 @@ export interface AssistantResponse {
   answer: string;
   sources: Array<{ report_id: number; report_date: string; lab_name: string }>;
   used_cloud_ai: boolean;
+  model_used?: string | null;
   disclaimer: string;
 }
 

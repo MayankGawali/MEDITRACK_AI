@@ -340,12 +340,13 @@ export async function searchHealthData(query: string): Promise<SearchResponse> {
 
 export async function askAssistant(
   question: string,
-  consent: boolean
+  consent: boolean,
+  model?: string
 ): Promise<AssistantResponse> {
   return requestJson<AssistantResponse>(`${API_BASE_URL}/api/assistant/ask`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, consent }),
+    body: JSON.stringify({ question, consent, ...(model ? { model } : {}) }),
   });
 }
 

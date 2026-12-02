@@ -906,6 +906,7 @@ class ReminderPatchIn(BaseModel):
 class AssistantAskIn(BaseModel):
     question: str
     consent: bool = False
+    model: str | None = None
 
 
 @app.patch("/api/reports/{report_id}/readings/{reading_id}", response_model=ReportDetailOut)
@@ -1198,7 +1199,12 @@ def ask_assistant(body: AssistantAskIn, db: Session = Depends(get_db)) -> dict[s
     """Answer questions over local health records (cloud synthesis requires explicit consent)."""
     if not body.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
-    return answer_health_question(db, body.question.strip(), consent=body.consent)
+    return answer_health_question(
+        db,
+        body.question.strip(),
+        consent=body.consent,
+        selected_model=body.model,
+    )
 
 
 @app.get("/api/privacy/status")

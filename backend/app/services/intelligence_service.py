@@ -12,9 +12,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
 from ai_extractor import EDUCATIONAL_DISCLAIMER, llm_health_status
+from app.ai.apinex_client import call_apinex_structured_with_fallback
 from app.ai.gemini_client import call_gemini_structured, get_explanation_model_name
 from app.clinical.intelligence import compute_calculated_biomarkers
-from app.core.config import is_mock_ai_enabled
+from app.core.config import is_apinex_key_configured, is_mock_ai_enabled
 from clinical_engine import (
     ALIAS_TO_CANONICAL,
     DISPLAY_NAMES,
@@ -753,6 +754,7 @@ def answer_health_question(
     db: Session,
     question: str,
     consent: bool = False,
+    selected_model: str | None = None,
 ) -> dict[str, Any]:
     """
     Retrieve relevant local records deterministically and answer user questions.
@@ -813,19 +815,33 @@ def answer_health_question(
                 "verified laboratory records provided in JSON. Never diagnose, prescribe, alter "
                 "clinical status, or invent values. Cite report_ids used."
             )
-            parsed, _ = call_gemini_structured(
-                contents=json.dumps({"question": question, "records": minimized_context}),
-                system_instruction=sys_prompt,
-                schema_cls=AssistantResponseSchema,
-                model=get_explanation_model_name(),
-                temperature=0.2,
+            payload_json = json.dumps({"question": question, "records": minimized_context})
+            prefer_gemini = bool(
+                selected_model and selected_model.strip().lower().startswith("gemini-")
             )
+            if not prefer_gemini and is_apinex_key_configured():
+                parsed, used_model = call_apinex_structured_with_fallback(
+                    prompt_text=payload_json,
+                    system_instruction=sys_prompt,
+                    schema_cls=AssistantResponseSchema,
+                    preferred_model=selected_model,
+                    temperature=0.2,
+                )
+            else:
+                parsed, used_model = call_gemini_structured(
+                    contents=payload_json,
+                    system_instruction=sys_prompt,
+                    schema_cls=AssistantResponseSchema,
+                    model=get_explanation_model_name(),
+                    temperature=0.2,
+                )
             record_audit_event(db, "assistant_cloud_query", f"reports={len(minimized_context)}")
             db.commit()
             return {
                 "answer": parsed.answer,
                 "sources": [s for s in sources if not parsed.cited_report_ids or s["report_id"] in parsed.cited_report_ids],
                 "used_cloud_ai": True,
+                "model_used": used_model,
                 "disclaimer": EDUCATIONAL_DISCLAIMER,
             }
         except Exception:
